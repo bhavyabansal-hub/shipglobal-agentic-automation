@@ -5,21 +5,23 @@ is not written here, it is not decided yet.
 
 ## Reading order (new team member, or Claude at the start of a session)
 
-0. `01-overview/goals-and-discussion-summary.md`: everything in one page (start here)
-1. `01-overview/vision.md`: what we want to achieve
-2. `01-overview/roadmap.md`: the phases and where we are
-3. `01-overview/preferences.md` and `decisions.md`: how we work and what is decided
-4. `02-architecture/ARCHITECTURE.md`: the full structure
-5. `02-architecture/runner-and-tcms.md` and `data-setup.md`
-6. `03-agent/AGENT.md` and `script-aware-agent.md`: the agent (main goal)
-7. `05-testing/coding-standards.md` + `test-suites.md`
-8. `07-training/onboarding.md`
+0. `01-overview/project-history.md`: what we discussed, decided and why (start here)
+1. `01-overview/goals-and-discussion-summary.md`: everything in one page
+2. `01-overview/vision.md`: what we want to achieve
+3. `01-overview/roadmap.md`: the phases and where we are
+4. `01-overview/preferences.md` and `decisions.md`: how we work and what is decided
+5. `02-architecture/ARCHITECTURE.md`: the full structure
+6. `02-architecture/runner-and-tcms.md` and `data-setup.md`
+7. `03-agent/AGENT.md` and `script-aware-agent.md`: the agent (main goal)
+8. `05-testing/coding-standards.md` + `test-suites.md`
+9. `07-training/onboarding.md`
 
 ## Map
 
 | Folder | File | What it answers |
 |---|---|---|
-| `01-overview/` | `goals-and-discussion-summary.md` | One-page summary of goals and decisions |
+| `01-overview/` | `project-history.md` | Story of the planning discussions, owner preferences, open items |
+| | `goals-and-discussion-summary.md` | One-page summary of goals and decisions |
 | | `vision.md` | Why this project exists, what success looks like |
 | | `roadmap.md` | Phases, what each delivers, what it needs |
 | | `project-context.md` | Background from the first planning chat (environments, marketing notes) |
