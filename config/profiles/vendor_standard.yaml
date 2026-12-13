@@ -1,0 +1,4 @@
+# Vendor starting state most tests expect.
+kyc: approved
+wallet_min_balance: 5000
+pickup_addresses_min: 1

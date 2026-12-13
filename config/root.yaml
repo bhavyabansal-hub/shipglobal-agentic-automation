@@ -1,0 +1,20 @@
+# Environments and defaults. URLs and credentials come from .env (see .env.example).
+defaults:
+  environment: staging
+  browser: chromium
+  headless: true
+  viewport: {width: 1920, height: 1080}
+  server_timezone: Asia/Kolkata
+  timeouts_ms:
+    action: 10000
+    navigation: 30000
+    toast: 8000
+    dialog: 10000
+
+environments:
+  staging:
+    admin_url_env: ADMIN_URL
+    vendor_url_env: VENDOR_URL
+    allowed_hosts_env: ALLOWED_HOSTS
+    db_name: qa_1
+    read_only_db: true

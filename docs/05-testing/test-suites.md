@@ -1,0 +1,62 @@
+# Test suites, markers and parallel runs
+
+> Status: Draft
+
+## 1. How a suite works
+
+Every test carries **pytest markers**. A suite is a YAML profile in `config/suites/` that picks tests
+by marker and sets how they run. Switching suite = switching file.
+
+```
+python -m sgauto run --suite sanity                      # sanity set of ALL enabled modules
+python -m sgauto run --suite sanity --module services    # one module
+python -m sgauto run --suite regression --browser msedge
+python -m sgauto run --cases TC-101,TC-102 --headed      # TCMS case ids
+python -m sgauto load --profile peak                     # Locust
+```
+
+```yaml
+# config/suites/sanity.yaml
+name: sanity
+include_markers: [smoke, sanity]
+exclude_markers: [known_bug, slow]
+browsers: [chromium]
+workers: 4
+retries: 0
+timeout_minutes: 20
+agent: false
+```
+
+## 2. Suites
+
+| Suite | What runs | When (Jenkins) | Browsers |
+|---|---|---|---|
+| `smoke` | every actor logs in, each module opens, DB reachable | after every deployment, first | chromium |
+| `sanity` | main happy path of every module, admin + vendor | after every deployment, after smoke | chromium |
+| `regression` | everything except known bugs | before release | chromium + msedge |
+| `full` | all incl. `slow` | weekly / pre-release | all 4 |
+| `cross_browser` | `sanity` on all browsers | before release | all 4 |
+| `known_bugs` | only `known_bug` tests | after bug-fix deployments | chromium |
+| `visual` | screenshot comparisons | nightly | chromium + webkit |
+| `nightly` | regression + visual + agent report | every night | all 4 |
+| `explore` | agent explorer (suggestions, no assertions) | on request | chromium |
+| load | `python -m sgauto load --profile <p>` | on request | — |
+
+## 3. Marker rules
+
+- Every test: **one level** (`smoke` / `sanity` / `regression`) + `ui` + **panel** (`admin`,
+  `vendor`, `combined`) + **module** (`services` …).
+- Optional: `slow`, `visual`, `known_bug(id)`, `destructive_staging`, `tcms(case_id)`.
+- Markers are registered in `pyproject.toml`; `--strict-markers` fails on unknown ones, and the
+  architecture test checks every suite only uses registered markers.
+
+## 4. Parallel
+
+- pytest-xdist workers per suite; Jenkins shards (`--shard 1/4`).
+- Each worker: own DB pool and memory cache; logins shared via the file cache.
+- No collisions: unique data per run, leased vendor accounts, DB checks scoped to the test's own ids.
+
+## 5. Retries
+
+`retries: 0` by default (retries hide problems). `regression` / `nightly` may use 1; a test that
+passes only on retry is reported as **flaky**.

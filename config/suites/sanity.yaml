@@ -1,0 +1,8 @@
+name: sanity
+include_markers: [smoke, sanity]
+exclude_markers: [known_bug, slow]
+browsers: [chromium]
+workers: 4
+retries: 0
+timeout_minutes: 20
+agent: false

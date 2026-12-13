@@ -1,0 +1,20 @@
+# Install once: pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: ruff format
+        language: system
+        types: [python]
+      - id: lint-imports
+        name: architecture rules (import-linter)
+        entry: lint-imports
+        language: system
+        pass_filenames: false
+        types: [python]

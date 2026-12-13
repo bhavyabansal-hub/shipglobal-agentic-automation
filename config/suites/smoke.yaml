@@ -1,0 +1,8 @@
+name: smoke
+include_markers: [smoke]
+exclude_markers: [known_bug]
+browsers: [chromium]
+workers: 2
+retries: 0
+timeout_minutes: 5
+agent: false

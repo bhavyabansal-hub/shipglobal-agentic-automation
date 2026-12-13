@@ -1,0 +1,8 @@
+name: nightly
+include_markers: [smoke, sanity, regression, visual]
+exclude_markers: []
+browsers: [chromium, msedge, firefox, webkit]
+workers: 4
+retries: 1
+timeout_minutes: 240
+agent: true

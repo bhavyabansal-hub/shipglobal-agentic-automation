@@ -1,0 +1,41 @@
+# How modules work
+
+> Status: Draft
+
+A **module** is one business area tested end to end across the admin and vendor panels (first:
+**services**). Every module follows the same layout and rules.
+
+## 1. Where a module lives (same name in every layer)
+
+```
+config/modules/<m>.yaml
+src/sgauto/domain/constants/<m>/ · domain/routes/ · domain/messages/ · domain/db/models/<m>/ · domain/oracles/<m>/
+src/sgauto/ui/pages/admin/<m>/ · ui/pages/vendor/<m>/
+src/sgauto/ui/flows/admin/<m>/ · ui/flows/vendor/<m>/
+actors: admin.<m>.* · approver.<m>.* · vendor.<m>.*
+src/sgauto/generators/builders/<m>/ · generators/matrices/<panel>_<m>_<form>_matrix.py
+src/sgauto/provisioners/<m>/   (ui cook, later api cook)
+tests/ui/admin/<m>/ · tests/ui/vendor/<m>/ · tests/ui/workflows/<m>/
+docs/04-modules/<m>.md
+pytest marker <m> in pyproject.toml
+```
+
+`python -m sgauto new-module <m>` (Phase 1) creates all of these from `templates/module/` and
+registers the module in `config/module-registry.yaml`.
+
+## 2. Rules
+
+1. A module never imports another module's files. Shared screens go to `common/`.
+2. Tests that need several modules go to `tests/ui/workflows/cross_module/`.
+3. Each module has owners (`module-registry.yaml`, `CODEOWNERS`).
+4. Each module has a doc made from `_template.md`, kept current.
+5. Each module has at least: `smoke` checks, a `sanity` happy path per panel, one `combined` workflow.
+6. A new module never changes `core`.
+
+## 3. Module status
+
+| Module | Status | Doc | Owners |
+|---|---|---|---|
+| services | Waiting for service info | `services.md` | TBD |
+| vendor modules (orders, manifest, KYC, wallet …) | To be rebuilt from the old vendor repo's knowledge after Phase 2 | — | TBD |
+| marketing | Parked (background in `01-overview/project-context.md`) | — | — |

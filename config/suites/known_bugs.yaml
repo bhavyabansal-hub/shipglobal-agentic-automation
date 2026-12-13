@@ -1,0 +1,8 @@
+name: known_bugs
+include_markers: [known_bug]
+exclude_markers: []
+browsers: [chromium]
+workers: 2
+retries: 0
+timeout_minutes: 30
+agent: false

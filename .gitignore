@@ -1,0 +1,33 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.import_linter_cache/
+.coverage
+coverage.xml
+
+# runtime output (never committed)
+artifacts/
+.auth/
+state/
+logs/
+test-results/
+src/sgauto/agent/audit/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

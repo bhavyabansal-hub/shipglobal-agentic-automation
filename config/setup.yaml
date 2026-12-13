@@ -1,0 +1,6 @@
+# How prerequisite data is prepared (provisioners). The thing under test is ALWAYS done through the UI.
+# ui  = prepared through the screens (default)
+# api = prepared through API calls (only where an API cook exists; falls back to ui otherwise)
+# Override for one run: python -m sgauto run ... --setup ui|api
+default: ui
+modules: {}

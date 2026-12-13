@@ -1,0 +1,17 @@
+# Known bugs
+
+> Status: Draft · One section per module. IDs also live in `src/sgauto/domain/constants/<module>/known_bugs.py`.
+
+## How tests handle known bugs
+- The test is marked `@pytest.mark.known_bug("<id>")`; the framework turns it into a **strict
+  xfail**: it must fail, and when the bug is fixed it passes "unexpectedly" and the run tells us.
+- Then we remove the marker and move the bug to "Fixed"; the test stays as a regression test.
+- The `known_bugs` suite runs only these tests. The agent never "heals" a known bug.
+
+## services
+| ID | Bug | Test | Status |
+|---|---|---|---|
+| — | None recorded yet | | |
+
+## marketing (parked)
+Open bugs from the last marketing re-test are listed in `01-overview/project-context.md`.

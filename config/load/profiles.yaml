@@ -1,0 +1,8 @@
+# Locust load profiles (example values, tuned later). Thresholds fail the Jenkins build.
+profiles:
+  light:  {users: 10,  spawn_rate: 1, duration: 5m}
+  normal: {users: 50,  spawn_rate: 2, duration: 15m}
+  peak:   {users: 200, spawn_rate: 5, duration: 20m}
+thresholds:
+  p95_ms: 2000
+  error_rate_percent: 1

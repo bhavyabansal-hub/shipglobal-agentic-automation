@@ -1,0 +1,145 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shipglobal-agentic-automation"
+version = "0.1.0"
+description = "Self-healing UI automation (admin + vendor panels) for ShipGlobal staging, with an AI agent on top. API automation added later."
+requires-python = ">=3.12,<3.13"
+readme = "README.md"
+dependencies = [
+    "playwright==1.66.0",
+    "pytest==9.2.0",
+    "pytest-playwright==0.10.0",
+    "pytest-xdist==3.9.0",
+    "pydantic==2.14.4",
+    "pyyaml==6.0.4",
+    "python-dotenv==1.2.4",
+    "pymysql==1.2.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff==0.17.7",
+    "mypy==2.4.1",
+    "import-linter==2.17",
+    "pytest-cov==7.1.0",
+    "types-PyYAML==6.0.12.20261206",
+    "pip-tools==7.7.0",
+    "pre-commit",
+]
+load = ["locust==2.48.0"]
+agent = ["anthropic==2.20.0"]
+
+[project.scripts]
+sgauto = "sgauto.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ------------------------------------------------------------------ pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+markers = [
+    # level (exactly one per test)
+    "smoke: health checks, run first after every deployment",
+    "sanity: main happy path of a module",
+    "regression: everything else that must keep working",
+    # type and panel
+    "ui: UI test (Playwright)",
+    "api: API test (reserved for later)",
+    "admin: admin panel only",
+    "vendor: vendor panel only",
+    "combined: several actors / panels in one test",
+    # modules (new-module adds its marker here)
+    "services: services module",
+    # extras
+    "slow: long waits (cron etc.)",
+    "visual: screenshot comparison",
+    "known_bug(bug_id): confirmed bug, expected to fail until fixed",
+    "destructive_staging: deletes or ends data the run itself created",
+    "tcms(case_id): links the test to a TCMS case",
+]
+
+# -------------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "TID", "PL", "N"]
+ignore = ["PLR0913"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"time.sleep".msg = "No fixed sleeps. Use sgauto.core.wait.poll_until() or a real UI signal."
+"os.getenv".msg = "Read settings through sgauto.core.config (only core/config/env.py reads the environment)."
+"os.environ".msg = "Read settings through sgauto.core.config (only core/config/env.py reads the environment)."
+
+[tool.ruff.lint.per-file-ignores]
+"src/sgauto/core/config/env.py" = ["TID251"]
+"tests/**" = ["PLR2004"]
+
+# -------------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["sgauto"]
+
+# ------------------------------------------------------------ import-linter
+[tool.importlinter]
+root_package = "sgauto"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: dependencies point down only"
+type = "layers"
+layers = [
+    "sgauto.cli",
+    "sgauto.runner",
+    "sgauto.agent",
+    "sgauto.orchestrator",
+    "sgauto.provisioners",
+    "sgauto.ui.actors",
+    "sgauto.ui.flows",
+    "sgauto.ui.pages | sgauto.api | sgauto.generators | sgauto.integrations",
+    "sgauto.domain",
+    "sgauto.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Admin and vendor page objects are independent"
+type = "independence"
+modules = ["sgauto.ui.pages.admin", "sgauto.ui.pages.vendor"]
+
+[[tool.importlinter.contracts]]
+name = "Only the core DB engine talks to MySQL"
+type = "forbidden"
+source_modules = [
+    "sgauto.domain", "sgauto.ui", "sgauto.api", "sgauto.generators", "sgauto.provisioners",
+    "sgauto.integrations", "sgauto.orchestrator", "sgauto.agent", "sgauto.runner",
+]
+forbidden_modules = ["pymysql"]
+
+[[tool.importlinter.contracts]]
+name = "Domain, generators and API never touch the browser"
+type = "forbidden"
+source_modules = ["sgauto.domain", "sgauto.generators", "sgauto.api"]
+forbidden_modules = ["playwright"]
+
+[[tool.importlinter.contracts]]
+name = "Only the agent talks to Claude"
+type = "forbidden"
+source_modules = [
+    "sgauto.core", "sgauto.domain", "sgauto.ui", "sgauto.api", "sgauto.generators",
+    "sgauto.provisioners", "sgauto.integrations", "sgauto.orchestrator",
+]
+forbidden_modules = ["anthropic"]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+source = ["sgauto"]
+branch = true

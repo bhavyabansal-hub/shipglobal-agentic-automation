@@ -1,0 +1,8 @@
+name: cross_browser
+include_markers: [sanity]
+exclude_markers: [known_bug]
+browsers: [chromium, msedge, firefox, webkit]
+workers: 4
+retries: 0
+timeout_minutes: 60
+agent: false

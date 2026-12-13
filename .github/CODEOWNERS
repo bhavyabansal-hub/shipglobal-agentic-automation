@@ -1,0 +1,8 @@
+# Owners review changes to their area. Replace the placeholders with real GitHub users or teams,
+# then uncomment. core/ always needs a core owner (docs/02-architecture/core-contract.md).
+#
+# /src/sgauto/core/          <core-owner>
+# /src/sgauto/agent/         <agent-owner>
+# /src/sgauto/**/services/   <services-owner>
+# /tests/ui/**/services/     <services-owner>
+# /docs/                     <docs-owner>

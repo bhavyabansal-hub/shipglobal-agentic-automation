@@ -1,0 +1,8 @@
+name: explore
+include_markers: []
+exclude_markers: []
+browsers: [chromium]
+workers: 1
+retries: 0
+timeout_minutes: 60
+agent: true
