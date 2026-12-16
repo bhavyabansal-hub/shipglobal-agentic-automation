@@ -1,0 +1,10 @@
+# Settings of one module (test cases are the test functions, D-51). Rules: docs/02-architecture/config-reference.md
+module: services
+enabled: false
+status: waiting for service information
+scripts: none          # none: no scripts yet (agent bootstrap + build) | draft | ready
+panels: [admin, vendor]
+owners: []
+depends_on: []
+setup: null            # ui | api | null (= defaults.setup in root.yaml)
+settings: {}           # values this module's code uses (amounts, limits ...)

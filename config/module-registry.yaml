@@ -1,8 +1,0 @@
-# Enabled modules. `python -m sgauto new-module <name>` adds entries here.
-modules:
-  services:
-    enabled: false
-    status: waiting for service information
-    panels: [admin, vendor]
-    owners: []
-    depends_on: []

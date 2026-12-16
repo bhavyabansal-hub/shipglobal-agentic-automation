@@ -1,6 +1,6 @@
 # Database access (read-only)
 
-> Status: Draft · Applies to every test, model, provisioner and the agent
+> Status: Final (v5) · Applies to every test, model, provisioner and the agent
 
 The database is used **only to verify** what the UI did. We never change data through the DB.
 

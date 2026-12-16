@@ -3,6 +3,8 @@ defaults:
   environment: staging
   browser: chromium
   headless: true
+  # how prerequisite data is prepared (ui | api); a module file may override it with `setup:`
+  setup: ui
   viewport: {width: 1920, height: 1080}
   server_timezone: Asia/Kolkata
   timeouts_ms:

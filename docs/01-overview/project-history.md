@@ -111,22 +111,84 @@
 
 | Item | For |
 |---|---|
-| Approve `roadmap.md` + `ARCHITECTURE.md` | Phase 1 start |
-| Jenkins agent with Docker, SonarQube URL/token | Phase 0b / CI |
+| Jenkins agent with Docker, SonarQube URL/token | Phase 4 (or earlier) |
 | Admin, approver, 2–3 vendor test accounts; staging URLs | Phase 2 |
 | SELECT-only DB user for `qa_1` | Phase 2 |
 | TCMS API / owner for the runner contract | Phase 3 |
-| Anthropic API key (in `.env` / Jenkins only) | Phase 5 |
+| Anthropic API key (in `.env` / Jenkins only) | Phase 5a |
+| Test accounts (owner will give later) + read-only DB user | Phase 2 |
+| Small shared MySQL schema for agent memory (not `qa_1`); SQLite until then | Phase 5a |
+| Which module first while Services info is pending (suggested: vendor orders, knowledge exists) | Phase 6 planning |
 | How Services work (screen recording is enough) | Phase 6 |
 
 ## 5. Next step
 
-Owner says **"start Phase 1"** → build the real core on `feature/phase-1-core`: constants, enums,
-errors, config loader + env, guards, read-only DB engine, HTTP client, events, state, waits, locators
-+ fingerprints, `@step`, verified actions, with unit tests. One PR per sensible chunk.
+Owner says **"start Phase 1"** → build core v0 on `feature/phase-1-core`, including every agent hook
+(`02-architecture/agent-hooks.md`). Suggested order, one PR each: (1) constants, errors, config +
+env, guards; (2) read-only DB engine + SQL guard; (3) events, state + checkpoints, waits;
+(4) browser sessions, actors, observer; (5) locators + fingerprint capture, `@step` + checks,
+skills, help desk, verified actions; (6) widgets, visual, reporting, `doctor`, `new-module`.
 
 ---
 
 ## Session log (add a section per session: date, what was discussed, what was decided, what changed)
 
 - **2026-12-14:** this file created on `feature/phase-1-core`.
+- **2026-12-15:** Claude read all docs again and checked the architecture against every goal in
+  `vision.md`. Verdict: the layers, safety, suites, runner and CI design were sound, but the agent
+  part had 5 gaps that all sit in the core (which locks): (1) no way for the core to *ask* the
+  agent and wait (events are one-way); (2) unclear where the agent runs (inside pytest workers vs
+  after the run); (3) `@step` needs/result were only text, and there was no skill list; (4) asking
+  a human doesn't work from parallel workers (no keyboard); (5) memory per laptop means Jenkins and
+  laptops don't learn together. Also: doc contradictions (auto-fix vs PR, memory, paths, TypeScript
+  leftovers), no email slot, no visual-compare tool, account pool across shards, when to lock core.
+  Owner: "make the architecture first, properly, full-fledged and understandable, then do anything,
+  and don't change it in future." Claude then wrote **architecture v5 (final)**: new
+  `02-architecture/agent-hooks.md`; `03-agent/` rewritten as 8 files (README, AGENT rules,
+  agent-architecture, healing-and-recovery, brain-and-tools, human-channel, memory-and-learning,
+  modes-and-reports; `script-aware-agent.md` merged and removed); ARCHITECTURE, core-contract,
+  orchestrator, actors, config reference, roadmap (Phase 0b = final architecture, 5 split into
+  5a/5b), testing docs and glossary updated; decisions **D-29 … D-44**; skeleton packages for the
+  new core hooks and agent parts; `config/agent.yaml` filled in. Brain API settings were checked
+  against the current Claude API reference (Opus 5.5: thinking always on, effort default medium,
+  forced tool choice not supported).
+- **2026-12-15 (later):** Owner clarified the main idea: the agent should test using our scripts
+  and heal itself, and for a module with **no scripts** it should test the module itself and then
+  write full, deep scripts for it, **so AI use goes down as testing grows**. Claude explained the
+  one limit: the agent can learn how the app behaves, not what is correct; business rules must
+  come from a human (TCMS cases, doc, recording or answering its questions), plus one code
+  approval per module. Decided **D-45** (script first; AI only when a script is stuck or a module
+  has no scripts; `scripts: none/draft/ready` in the module registry) and **D-46** (bootstrap +
+  module builder). New doc `03-agent/module-builder.md`; roadmap Phase 6 now builds Services with
+  the builder.
+- **2026-12-15 (later):** Owner approved the plan ("go ahead"). **Phase 1 started**, chunk 1 of 6
+  built: core constants, error hierarchy (with exit codes), config loader (`env.py` is the only
+  environment reader; pydantic validates every config file and rejects unknown keys; secrets are
+  `SecretStr`), host / link / SQL guards. 165 unit tests pass, ruff clean; mypy and import-linter
+  still can't run on this laptop (Smart App Control). Nothing committed: the owner commits and
+  pushes their own way. Next: chunk 2 (read-only DB engine).
+- **2026-12-16:** Owner asked to understand the whole structure before part 2; Claude explained it
+  in simple terms (company picture: boss cli, manager orchestrator, agent, workers tests, skills
+  flows, hands pages, knowledge domain, engine core) and answered 8 questions (agent testing on its
+  own, is the design complete, can the project be handled, ways to run manifest tests, suites and
+  load, browser/login, E2E value, API + UI together). Owner decided: **D-47** one command
+  `python -m sgauto test <module>` (scripts → agent explores edge cases → new cases + scripts);
+  **D-48** test cases are written in this repo (`testcases/<module>.yaml`, one file per module, owner's choice) and inherited by TCMS, and their
+  expected results are the agent's business rules; **D-49** mobile automation later in a separate
+  repo. Test accounts: owner will give them later. New doc `05-testing/test-cases.md`, folder
+  `testcases/` with template, package `domain/testcases` (model + loader in Phase 1).
+- **2026-12-16 (later):** Owner found the config layout confusing (registry, setup, module settings
+  and test cases in different places). Claude explained `config/` (settings = HOW to run) vs test
+  cases (WHAT to test). Owner decided **D-50**: one file per module holds everything about it,
+  `config/modules/<module>.yaml` (on/off, scripts state, setup ui/api, settings, test cases).
+  Removed `config/module-registry.yaml`, `config/setup.yaml`, the `testcases/` folder and
+  `domain/testcases`; default setup moved to `root.yaml`; the config loader now validates module
+  files and test cases at start-up (case id format, unique ids across modules, file name =
+  module). 171 unit tests pass.
+- **2026-12-16 (later):** Owner: config must be only config, and test cases should be written like
+  the API repo (`tests/vendor/kyc/test_file_upload.py`: test function = case). Discussed against
+  the aims: one truth, no drift; gap = the agent needs "what is correct" before scripts exist.
+  Decided **D-51**: test function IS the test case (docstring + asserts + `tcms(id)`); business
+  rules in section 2 of `docs/04-modules/<m>.md`; manual cases in TCMS; `tcms-sync` collects tests
+  via pytest. Removed YAML test cases (`TestCase`, `cases:`); added architecture checks (every test
+  has docstring, tcms id, markers; every module doc has Business rules). 171 unit tests pass.

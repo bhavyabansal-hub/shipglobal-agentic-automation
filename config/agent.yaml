@@ -1,20 +1,65 @@
-# AI agent settings (docs/03-agent/).
+# AI agent settings. Design: docs/03-agent/ (start with README.md). Rules: docs/03-agent/AGENT.md.
 enabled: false
 model: claude-opus-5-5
-autonomy:
-  # highest level the agent may reach in this run: L1 memory, L2 Claude, L3 ask the human
-  max_level: L3
+prompt_set: v1
+
+# Highest ladder level and human channel per place (L1 memory, L2 Claude, L3 ask the human).
+places:
+  laptop:
+    max_level: L3
+    human: [terminal, browser_panel]
+  runner:
+    max_level: L3
+    human: [tcms, browser_panel]
+  jenkins:
+    max_level: L2
+    human: []
+
+# Claude effort per mode (docs/03-agent/brain-and-tools.md section 4).
+effort:
+  pilot: high
+  bootstrap: high
+  build: high
+  triage: medium
+  fix: medium
+  explore: high
+  visual: medium
+  read: low
+  review: medium
+
 budgets:
-  max_steps_per_task: 60
-  max_minutes_per_task: 15
-  max_heal_attempts_per_element: 3
-  max_conditions_per_page: 25
-  max_parallel_browsers: 4
-  max_prs_per_run: 5
+  claude_turns_per_trouble: 12
+  minutes_per_trouble: 3
+  troubles_per_test: 3
+  heal_attempts_per_element: 3
+  claude_calls_per_run: 200
+  cost_usd_per_run: 25
+  explore_steps_per_task: 60
+  explore_minutes_per_task: 15
+  conditions_per_page: 25
+  parallel_browsers: 4
+  fix_branches_per_run: 5
+  human_answer_minutes: 10
+
 healing:
+  l1_accept_min_score: 0.85
+  l2_candidate_min_score: 0.65
+  min_gap_to_second: 0.10
+  weights:
+    role: 0.20
+    name_or_label: 0.25
+    text: 0.15
+    section: 0.15
+    nearby_text: 0.10
+    attributes: 0.10
+    position: 0.05
   permanent_fix_after_green_runs: 3
-  confidence:
-    sure_min_score: 0.85
-    likely_min_score: 0.65
+  permanent_fix_browsers: 2
+
+fixes:
+  # branch: local branch + patch (owner pushes) | pr: also open a PR (needs GITHUB_TOKEN) | off
+  mode: branch
+
 memory:
   dsn_env: AGENT_MEMORY_DSN
+  retention_days: 90

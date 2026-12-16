@@ -1,6 +1,6 @@
 # Actors and sessions
 
-> Status: Draft
+> Status: Final (v5)
 
 ## 1. Actors
 
@@ -30,6 +30,9 @@ add their own (`admin.<module>.*`). The actor classes stay small.
 - Lock files make this safe across parallel pytest-xdist workers.
 - If no account is free, the test waits (bounded), then fails with a clear message.
 - More vendor accounts = more parallel combined tests.
+- Lock files only work on one machine. Jenkins shards on different machines therefore get
+  **separate slices** of `VENDOR_USERS` (shard *i* of *n* takes every *n*-th account), so two
+  machines never lease the same vendor (D-42).
 
 ## 5. Ownership
 

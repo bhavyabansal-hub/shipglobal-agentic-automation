@@ -56,7 +56,13 @@ agent: false
 - Each worker: own DB pool and memory cache; logins shared via the file cache.
 - No collisions: unique data per run, leased vendor accounts, DB checks scoped to the test's own ids.
 
-## 5. Retries
+## 5. Visual baselines
+
+Screenshot baselines live in `test_data/baselines/<browser>/` and are created and updated **only in
+Docker (Linux)**, because fonts render differently on Windows. Dynamic areas (dates, counters) are
+masked. Comparison: `core.visual` (Pillow pixel diff with a threshold).
+
+## 6. Retries
 
 `retries: 0` by default (retries hide problems). `regression` / `nightly` may use 1; a test that
 passes only on retry is reported as **flaky**.

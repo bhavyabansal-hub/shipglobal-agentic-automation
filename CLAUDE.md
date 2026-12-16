@@ -13,7 +13,9 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 ## Hard rules
 - **Architecture:** layers in `docs/02-architecture/ARCHITECTURE.md` §3; dependencies point down
   only (import-linter contracts in `pyproject.toml`). Outside core: `from sgauto.core import ...`.
-- **Core is locked after v1.** Changes only through `docs/02-architecture/core-contract.md`.
+- **Architecture v5 is final** (D-44): `Final` docs change only through a new decision approved by the owner.
+- **Core is locked after v1** (v1 = end of Phase 5a, D-39). Changes only through
+  `docs/02-architecture/core-contract.md`. Agent hooks: `docs/02-architecture/agent-hooks.md`.
 - **Staging only.** **DB read-only** (SELECT only, never write test data to the DB; use a
   provisioner through the UI/API). **No secrets** in code, docs, logs or chat; never read `.env`.
 - Locators only in `*_locators.py`, as fingerprints; a match must be visible, enabled, unique.
@@ -43,6 +45,33 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 
 ## Change log
 Newest first.
+
+- 2026-12-16: D-51 test function = test case (like the API repo); YAML cases removed; business rules
+  in `docs/04-modules/<m>.md`; architecture checks for test docstring, tcms id, markers, rules section.
+
+- 2026-12-16: D-50 one file per module: `config/modules/<module>.yaml` holds on/off, scripts state,
+  setup, settings and test cases. Removed `module-registry.yaml`, `setup.yaml`, `testcases/`,
+  `domain/testcases`; loader validates module files and cases (`TestCase`, `ModuleConfig`).
+
+- 2026-12-16: D-47 `test <module>` command, D-48 test cases written in `testcases/<module>.yaml` (one file per module) and sent to
+  TCMS (doc `docs/05-testing/test-cases.md`, template, `domain/testcases` package), D-49 mobile in
+  a separate repo later. CLI command `test` added (Phase 6).
+
+- 2026-12-15: Phase 1 chunk 1 (core 0.1.0): constants, error hierarchy, config loader + `env.py`
+  (pydantic models for every config file), host / link / SQL guards; 71 new unit tests
+  (`tests/unit/core/`). See `src/sgauto/core/CHANGELOG.md`.
+
+- 2026-12-15: D-45/D-46 script first, AI only when needed; bootstrap + module builder for modules
+  with no scripts (`docs/03-agent/module-builder.md`); `scripts` state in `module-registry.yaml`;
+  CLI agent modes `bootstrap`, `build`.
+
+- 2026-12-15: **Architecture v5 final** (D-29 … D-44). Full agent design in `docs/03-agent/`
+  (8 files, start with `README.md`; `script-aware-agent.md` merged and removed), core agent hooks in
+  `docs/02-architecture/agent-hooks.md`, roadmap 0b = final architecture and 5a/5b split, core v1
+  lock moved to end of Phase 5a. Skeleton: new packages `core/{assist,skills,observe,visual}`,
+  `agent/{coordinator,pilot,brain,prompts,guard,judge,report}` (`agent/loop` → `agent/brain`),
+  `integrations/mail` (reserved), `knowledge/`, `tests/agent_eval/`; `config/agent.yaml` filled in;
+  `doctor` moved to Phase 1.
 
 - 2026-12-14: Added `docs/01-overview/project-history.md` (curated history of all planning
   discussions, owner preferences, environment facts, open items); `CLAUDE.md` and the docs index

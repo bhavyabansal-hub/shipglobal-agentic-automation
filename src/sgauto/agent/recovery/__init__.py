@@ -1,1 +1,3 @@
-"""State detector (which page/state am I in) + recovery planner (page map path made of script skills)."""
+"""State detector (page signatures + known popups) and planner (page graph whose edges are
+READ-ONLY skills) to reach the state a step needs.
+"""

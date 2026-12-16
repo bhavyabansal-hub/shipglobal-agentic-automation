@@ -1,6 +1,6 @@
 # Data setup: UI cook or API cook
 
-> Status: Draft (decision D-22) · Code: `src/sgauto/provisioners/` · Config: `config/setup.yaml`
+> Status: Final (v5) (decision D-22) · Code: `src/sgauto/provisioners/` · Config: `setup:` in `config/modules/<module>.yaml` (default in `root.yaml`)
 
 ## 1. Rule
 
@@ -18,7 +18,8 @@ def test_add_orders_to_manifest(vendor, prepare):
 ```
 
 - Each need has a **UI cook** and (later) an **API cook** that return the **same type**.
-- `config/setup.yaml` picks the cook per module; `--setup ui|api` overrides it for one run.
+- The module file's `setup:` picks the cook (empty = `defaults.setup` in `root.yaml`);
+  `--setup ui|api` overrides it for one run.
 - No API cook yet for a need → the UI cook runs automatically.
 - The UI cook reuses the same flows the module's own UI tests use (no duplicate code).
 - Pattern: Strategy. Tests never contain `if ui ... else ...`.

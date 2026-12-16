@@ -21,13 +21,13 @@ pytest marker <m> in pyproject.toml
 ```
 
 `python -m sgauto new-module <m>` (Phase 1) creates all of these from `templates/module/` and
-registers the module in `config/module-registry.yaml`.
+creates the module's file `config/modules/<m>.yaml` (everything about the module, D-50).
 
 ## 2. Rules
 
 1. A module never imports another module's files. Shared screens go to `common/`.
 2. Tests that need several modules go to `tests/ui/workflows/cross_module/`.
-3. Each module has owners (`module-registry.yaml`, `CODEOWNERS`).
+3. Each module has owners (`owners:` in its file, `CODEOWNERS`).
 4. Each module has a doc made from `_template.md`, kept current.
 5. Each module has at least: `smoke` checks, a `sanity` happy path per panel, one `combined` workflow.
 6. A new module never changes `core`.

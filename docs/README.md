@@ -12,7 +12,7 @@ is not written here, it is not decided yet.
 4. `01-overview/preferences.md` and `decisions.md`: how we work and what is decided
 5. `02-architecture/ARCHITECTURE.md`: the full structure
 6. `02-architecture/runner-and-tcms.md` and `data-setup.md`
-7. `03-agent/AGENT.md` and `script-aware-agent.md`: the agent (main goal)
+7. `03-agent/README.md` (the agent in one page), then the other `03-agent/` files in its reading order
 8. `05-testing/coding-standards.md` + `test-suites.md`
 9. `07-training/onboarding.md`
 
@@ -35,12 +35,20 @@ is not written here, it is not decided yet.
 | | `actors-and-sessions.md` | Roles, isolated sessions, account pool |
 | | `data-setup.md` | UI cook / API cook for prerequisite data |
 | | `runner-and-tcms.md` | Live runner, TCMS contract, case linking |
+| | `agent-hooks.md` | The core hooks the agent plugs into (step checks, skills, help desk, observer…) |
 | | `orchestrator.md` | The one command, stages, exit codes |
 | | `config-reference.md` | Every config file and `.env` key |
-| `03-agent/` | `AGENT.md` | What the agent may / never do, how it thinks, its tools |
-| | `script-aware-agent.md` | Self-healing runtime: autonomy ladder, recovery, ask-and-resume, memory |
+| `03-agent/` | `README.md` | The agent in one page: ladder, parts, where it runs |
+| | `AGENT.md` | Rules: may / never, confidence, budgets, escalation |
+| | `agent-architecture.md` | Parts, packages, processes, five stories end to end |
+| | `healing-and-recovery.md` | L1 scoring, recovery, the judge, permanent fixes |
+| | `brain-and-tools.md` | How Claude is called, its context, tools, accuracy (golden set) |
+| | `human-channel.md` | Asking the human and continuing (L3) |
+| | `memory-and-learning.md` | What it remembers and how it improves |
+| | `module-builder.md` | Script first; a module with no scripts is tested and scripted by the agent |
+| | `modes-and-reports.md` | Triage, fix, explore, visual, read, review, eval; reports, statuses |
 | `04-modules/` | `README.md`, `_template.md`, `services.md` | How modules work; one file per module |
-| `05-testing/` | `test-suites.md`, `coding-standards.md`, `known-bugs.md`, `load-testing.md` | |
+| `05-testing/` | `test-cases.md` (the test function is the test case → TCMS), `test-suites.md`, `coding-standards.md`, `known-bugs.md`, `load-testing.md` | |
 | `06-operations/` | `setup.md`, `run.md`, `jenkins.md`, `sonarqube.md` | |
 | `07-training/` | `onboarding.md`, `add-a-page.md`, `add-a-test.md`, `add-a-module.md` | How-to guides |
 | `reference/` | `api-repo-architecture.md` | The old API repo (pattern reference only; not moved in, D-23) |
@@ -52,5 +60,6 @@ is not written here, it is not decided yet.
 2. **One topic, one file.** Link to the one place instead of copying rules.
 3. **Every decision goes to `decisions.md`** with date and reason.
 4. **Every module has its own file** in `04-modules/`.
-5. **Status at the top** of each file: `Draft`, `Approved` or `Outdated`.
+5. **Status at the top** of each file: `Draft`, `Approved`, `Final` or `Outdated`. `Final` files
+   (architecture v5) change only through a new decision approved by the owner (D-44).
 6. Plain, simple English. Short sentences. Tables over long paragraphs.

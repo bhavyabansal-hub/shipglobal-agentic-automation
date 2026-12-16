@@ -22,6 +22,8 @@ _To be supplied by the owner._
 - Locators only in `*_locators.py`; SQL only in `domain/db/models`.
 - Environment read only in `core/config/env.py` (ruff bans `os.getenv` / `os.environ` elsewhere).
 - No `time.sleep` (ruff ban); use `poll_until()` or a real UI signal.
+- Every public method of a page object or flow is a `@step` with a `result` check; every flow
+  step has an `effect` (`02-architecture/agent-hooks.md` H1; architecture test).
 
 ## 4. Test rules
 - Arrange → Act → Assert (UI + DB where relevant).
@@ -37,3 +39,9 @@ _To be supplied by the owner._
 - New/changed tests green on chromium (and the suite's browsers).
 - No secrets anywhere.
 - Docs updated in the same PR (module doc, decisions, known bugs).
+
+## Test cases (D-51)
+
+Every test function is a test case: a docstring saying what it checks, `@pytest.mark.tcms("TC-<MODULE>-<NNN>")`,
+exactly one level marker, `ui`/`api`, a panel and a module marker. The file docstring lists the rules it
+checks. Enforced by `tests/unit/test_architecture.py`. Details: `test-cases.md`.

@@ -6,6 +6,9 @@
 <One paragraph in plain words: what the feature does for the business.>
 
 ## 2. Business rules
+<What is CORRECT, in plain words. Required (checked by the architecture tests); the agent treats
+this as the truth, before any script exists (D-51).>
+
 | # | Rule | Oracle method | Source / confirmed by |
 |---|---|---|---|
 | R-1 | | | |

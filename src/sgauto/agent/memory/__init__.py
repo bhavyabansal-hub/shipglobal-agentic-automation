@@ -1,3 +1,4 @@
-"""Working memory store (separate DB, never qa_1): elements, heal events, page states, page graph,
-learned paths, checkpoints, step metrics, runs, conditions, feedback.
+"""Working memory (SQLAlchemy Core; shared MySQL schema or SQLite, NEVER qa_1): elements,
+fingerprint history, heals, candidate strategies, page states, page graph, learned paths,
+checkpoints, metrics, runs, conditions, feedback, llm calls. Snapshot loader for pilots; migrations.
 """

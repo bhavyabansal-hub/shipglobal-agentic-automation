@@ -1,6 +1,6 @@
 # Goals and discussion summary
 
-> Status: Current · Updated 2026-12-14 · One page. If a linked doc disagrees, the linked doc wins.
+> Status: Current · Updated 2026-12-15 · One page. If a linked doc disagrees, the linked doc wins.
 
 ## 1. What we are building
 
@@ -33,26 +33,30 @@ Target: 95–99 % of runs finish correctly without manual fixes; zero false pass
 | API | Written fresh later in this repo; old API repo not moved (D-23) |
 | CI / quality | Jenkins + Docker (D-27), SonarQube gate (D-24) |
 | Load | Locust (D-25) |
-| Agent memory | Separate small DB + approved knowledge in git (D-26) |
+| Agent memory | Shared MySQL schema (not `qa_1`) or SQLite + approved knowledge in git (D-26, D-34) |
+| Agent design | Pilot in each worker via the core help desk, coordinator per run, judge grades confidence, fixes as branch/PR only, golden set for accuracy (D-29 … D-38, `03-agent/README.md`) |
+| Core lock | v1 locked after the first end-to-end heal (end of Phase 5a) (D-39) |
+| Architecture | v5 **final**; changes only by a new approved decision (D-44) |
 | Safety | Staging only, read-only DB, secrets only in `.env` / Jenkins |
 
 ## 3. Where we are
 
 - **Phase 0a done:** repo skeleton with all layers, import contracts, Docker, Jenkinsfiles,
   SonarQube config, CLI command surface, architecture self-tests, this docs library.
-- **Next:** owner reviews and approves the architecture → Phase 0b (doctor, first Jenkins build)
-  → Phase 1 core (`roadmap.md`).
+- **Phase 0b done (2026-12-15):** architecture v5 final, agent designed in full (`03-agent/`),
+  core hooks defined (`02-architecture/agent-hooks.md`), skeleton packages added.
+- **Next:** Phase 1, core v0 with all agent hooks (`roadmap.md`).
 
 ## 4. Needed from the owner
 
 | Item | For phase |
 |---|---|
-| Approval of this architecture | 0b |
-| Jenkins agent with Docker; who creates jobs and credentials | 0b |
-| SonarQube (or SonarCloud) URL + token | 0b |
+| Jenkins agent with Docker; who creates jobs and credentials | 4 (or earlier) |
+| SonarQube (or SonarCloud) URL + token | 4 (or earlier) |
 | Admin, approver and 2–3 vendor test accounts; staging URLs | 2 |
 | SELECT-only DB user for `qa_1` | 2 |
 | TCMS API (or its owner) for the runner contract | 3 |
-| Anthropic API key (in `.env` / Jenkins only) | 5 |
+| Anthropic API key (in `.env` / Jenkins only) | 5a |
+| A small shared MySQL schema for agent memory (not `qa_1`; SQLite works until then) | 5a |
 | How services work (a screen recording is enough) | 6 |
 | Team code standards (optional) | any |

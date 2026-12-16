@@ -1,6 +1,6 @@
 # Live runner and TCMS
 
-> Status: Draft (decision D-21) · Code: `src/sgauto/runner/`, `src/sgauto/integrations/tcms/`
+> Status: Final (v5) (decision D-21) · Code: `src/sgauto/runner/`, `src/sgauto/integrations/tcms/`
 
 ## 1. What the owner wants
 
@@ -44,8 +44,9 @@ def test_vendor_creates_and_pays_order(vendor, prepare): ...
 
 - **We do not pull test cases from TCMS to run them.** An automated test is code; a text case
   can't run by itself, and runs would break when TCMS changes or is down.
-- `python -m sgauto tcms-sync` sends the list of automated cases (id, title, markers, module) to
-  TCMS after merges, so TCMS always knows what is automated.
+- **The test function is the test case** (D-51, `05-testing/test-cases.md`).
+  `python -m sgauto tcms-sync` collects every test through pytest (tcms id, name, docstrings,
+  markers) and sends the list to TCMS after merges. Manual cases are kept in TCMS.
 - Later (agent): read a case's manual steps from TCMS to write a **draft** test for human review.
 
 ## 4. Contract with TCMS (to agree with the TCMS owner)

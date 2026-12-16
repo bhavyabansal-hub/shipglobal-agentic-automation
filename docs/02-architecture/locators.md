@@ -1,17 +1,19 @@
 # Locators
 
-> Status: Draft · Developers will **not** add `data-testid`, so locators must be strong on their own.
+> Status: Final (v5) · Developers will **not** add `data-testid`, so locators must be strong on their own.
 
 ## 1. Rules
 
 1. Locators live **only** in `*_locators.py` files next to their page.
 2. Every element is a **fingerprint**: a scope (section / dialog) + ordered strategies.
-3. Strategy order: **label → role + name → placeholder → near text → css** (the agent adds vision).
+3. Strategy order: **label → role + name → placeholder → near text → css**. Vision is never a
+   locator strategy: only the agent's brain uses screenshots, at L2, and a vision-only match is 🔴.
 4. A match must be **visible, enabled and unique** inside its scope. Never "first match".
 5. Every action is **verified** after it runs (value set, dialog opened, toast shown, URL changed).
 6. Every fallback is written to the drift log (`artifacts/<run-id>/locator_drift.json`).
 7. On every passing run the element's full fingerprint (role, name, label, text, tag, stable
-   attributes, section, nearby text, position) is saved for the healer.
+   attributes, section, nearby text, position) is captured for the healer (`agent-hooks.md` H5).
+   Its key is the locator constant's qualified name: `<panel>.<module>.<page>.<CONSTANT>`.
 
 ## 2. Fingerprint (contract)
 
@@ -41,4 +43,5 @@ for dialogs listed in a module's known bugs.
 ## 5. Health
 
 - Nightly `scripts/locator_health.py` visits every page and checks every fingerprint.
-- Drift on the same element in 3 runs → weak locator → fix it (or the agent proposes a fix).
+- Drift on the same element in 3 runs → weak locator → fix it (or the agent's fixer proposes a
+  patch: `03-agent/healing-and-recovery.md` §6).
