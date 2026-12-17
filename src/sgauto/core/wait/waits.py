@@ -17,7 +17,7 @@ _MAX_CRON_MINUTES = 60
 
 
 def poll_until[T](
-    check: Callable[[], T],
+    check: Callable[[], T | None],
     *,
     timeout_s: float,
     interval_s: float = 0.5,

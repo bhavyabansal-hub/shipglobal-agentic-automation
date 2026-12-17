@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import pymysql
 import pymysql.cursors
@@ -45,7 +45,7 @@ class Cursor(Protocol):
 
 class Connection(Protocol):
     def cursor(self) -> Cursor: ...
-    def ping(self, reconnect: bool = ...) -> Any: ...
+    def ping(self, reconnect: Literal[False]) -> object: ...
     def close(self) -> None: ...
 
 

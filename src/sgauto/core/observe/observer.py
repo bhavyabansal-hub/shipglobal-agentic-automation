@@ -85,8 +85,11 @@ def _path(url: str) -> str:
 _observers: weakref.WeakKeyDictionary[BrowserContext, Observer] = weakref.WeakKeyDictionary()
 
 
-def _route_namer(_url: str) -> str | None:
+def _no_route(_url: str) -> str | None:
     return None
+
+
+_route_namer: Callable[[str], str | None] = _no_route
 
 
 def observer_for(page: Page) -> Observer | None:

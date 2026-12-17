@@ -102,7 +102,7 @@
 | Staging (from the docs) | admin `https://avinash2.a.stg.shipgl.in`, vendor `https://avinash2.v.stg.shipgl.in`, DB `qa_1` (the owner switches environments; confirm before trusting) |
 | Python | 3.12.10, per-user install; repo venv `.venv` from `requirements.lock` |
 | Browser | System Chrome 158 works with Playwright (`channel="chrome"`) |
-| **Windows Smart App Control** | Blocks unsigned native add-ons and `.venv\Scripts\*.exe`: mypy and import-linter can't run on this laptop (run in Jenkins/Docker later). Call tools via `python -m ...` |
+| **Windows Smart App Control** | Blocks unsigned native add-ons and `.venv\Scripts\*.exe`. mypy runs (uncompiled, `python -m mypy`); import-linter 2.x is blocked, so `scripts/lint_imports_laptop.py` (pure-Python 1.x in `.venv-lint`) stands in. Call tools via `python -m ...` |
 | OneDrive | Can remove ignored folders (`.venv`, `.env`); keep a copy of `.env` elsewhere |
 | Git | Git Credential Manager installed; `gh` not installed; owner manages remotes/tokens |
 | Old repo token | The old repo's remote URL contained a GitHub token; Claude advised revoking it. Never copy it anywhere |
@@ -120,6 +120,7 @@
 | Small shared MySQL schema for agent memory (not `qa_1`); SQLite until then | Phase 5a |
 | Which module first while Services info is pending (suggested: vendor orders, knowledge exists) | Phase 6 planning |
 | How Services work (screen recording is enough) | Phase 6 |
+| Product bible export, one file per module, into `knowledge/bible/` (D-53) | Phase 6 (first module earlier if possible) |
 
 ## 5. Next step
 
@@ -275,3 +276,19 @@ skills, help desk, verified actions; (6) widgets, visual, reporting, `doctor`, `
   While fixing, one more gap showed up and was fixed: after the agent closed a popup, its own page
   change counted as the click's effect. Rule now: a click that happened with no `expect=` is
   never retried, so every data-changing click should give `expect=`. 310 unit tests pass.
+- **2026-12-17 (alignment review):** Owner asked whether everything built matches the aim. Answer:
+  yes, all hard rules and hooks H1-H9 hold; gaps: `HttpClient` is in the Phase 1 scope and core
+  contract but missing from the chunk plan (now added to chunk 6), mypy / import-linter never run,
+  work not committed, panel names `admin` / `vendor` hard-coded in core (optional fix in chunk 6:
+  panels from config). Owner committed the work and said "do the next step yourself".
+  **mypy + import-linter now run on the laptop** (core 0.5.3): mypy strict found 34 type errors,
+  all fixed (0 left, no behaviour change); import-linter 9 contracts kept, 0 broken, and proven to
+  catch a planted violation. `types-PyMySQL` added to dev deps. 310 unit tests pass.
+  Next: chunk 6 = widgets, visual compare, reporting, `doctor`, `new-module` + `HttpClient`.
+- **2026-12-17 (product bible):** Owner asked whether to build a RAG or give an API for the
+  company's product bible (detailed info on every module: what it does, why, who uses it, its full
+  journey; no checks, no bugs). Advised neither for now. **D-53:** export it as one file per module
+  to `knowledge/bible/<m>.md` (personal data and secrets removed); when a module starts, it is read
+  to write `docs/04-modules/<m>.md` with proposed business rules that a person approves; the bible
+  is never an oracle by itself. RAG reconsidered only if it can't be split by module, and never
+  for expected values. Open item: owner to export the first module's part (format, size, sensitive data?).

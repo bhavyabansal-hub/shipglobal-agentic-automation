@@ -28,7 +28,7 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 ## After any change
 1. Run (through Python, see Windows note):
    `.\.venv\Scripts\python -m ruff check .` · `python -m ruff format --check .` ·
-   `python -m pytest tests/unit` · and where possible `python -m mypy` + `lint-imports`.
+   `python -m pytest tests/unit` · `python -m mypy` · `.venv-lint\Scripts\python scripts\lint_imports_laptop.py`.
 2. Update the matching doc in the same change, and `docs/01-overview/decisions.md` for any decision.
 3. Add a line to the change log below, and a dated entry to the session log in
    `docs/01-overview/project-history.md` for anything discussed or decided.
@@ -36,9 +36,11 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 ## Machine notes (owner's laptop)
 - Repo is in OneDrive (`Desktop\shipglobal-agentic-automation`). OneDrive may drop ignored folders
   (`.venv`, `.env`) as happened in the old repo; recreate `.venv` from `requirements.lock`.
-- **Windows Smart App Control** blocks unsigned native add-ons and `.venv\Scripts\*.exe` launchers:
-  mypy (needs `librt`) and import-linter (needs `grimp`'s Rust module) cannot run here; they run in
-  Jenkins/Docker. Ruff, pytest and Playwright (with installed Chrome, `channel="chrome"`) work.
+- **Windows Smart App Control** blocks unsigned native add-ons and `.venv\Scripts\*.exe` launchers.
+  Ruff, pytest, Playwright (installed Chrome, `channel="chrome"`) and **mypy** (`python -m mypy`,
+  runs uncompiled) work. import-linter 2.x (`grimp`'s Rust module) is blocked: use the laptop
+  stand-in `.venv-lint\Scripts\python scripts\lint_imports_laptop.py` (setup in its docstring);
+  Jenkins/Docker run the real `lint-imports`.
 - `requirements.lock` was compiled on Windows: keep `; sys_platform == "win32"` on `pywin32` and
   `colorama` after every `pip-compile`, or Docker installs fail.
 
@@ -47,6 +49,15 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 
 ## Change log
 Newest first.
+
+- 2026-12-17: D-53 product bible: one file per module in `knowledge/bible/<m>.md` (background:
+  what the module does, its journey); rules proposed from it count only once approved in
+  `docs/04-modules/<m>.md`. No RAG / live API for now.
+
+- 2026-12-17: mypy and import-linter run for the first time (core 0.5.3). mypy strict found 34 type
+  errors, all fixed (0 left, 104 files; no behaviour change, 310 tests pass); `types-PyMySQL` added
+  to dev deps + lock. import-linter: 9 contracts kept, 0 broken (proven to catch a planted
+  violation), via `scripts/lint_imports_laptop.py` on this laptop.
 
 - 2026-12-17: Second `/code-review` (all of Phase 1) found 5 issues, all fixed with tests (core
   0.5.2): safety stops never hidden during agent help, every skill needs `effect=`, an old toast

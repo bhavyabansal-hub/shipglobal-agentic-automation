@@ -99,7 +99,7 @@ Output: branch `agent/build/<m>` + patch + build report. `scripts` becomes `draf
 
 | # | Why | How |
 |---|---|---|
-| 1 | **Business rules.** The agent can learn how the app *behaves*, but not what is *correct*. If it learned only from the app, today's bugs would become "expected" in the scripts | **The "Business rules" section of `docs/04-modules/<m>.md`** (D-51, `05-testing/test-cases.md`); where it is incomplete, a short list of questions the agent asks you |
+| 1 | **Business rules.** The agent can learn how the app *behaves*, but not what is *correct*. If it learned only from the app, today's bugs would become "expected" in the scripts | **The "Business rules" section of `docs/04-modules/<m>.md`** (D-51, `05-testing/test-cases.md`), proposed from the module's product bible `knowledge/bible/<m>.md` (D-53) and approved by you; where it is incomplete, a short list of questions the agent asks you |
 | 2 | **Code approval.** Humans decide code (`AGENT.md`) | Review the build branch; you push and merge your way; `scripts` becomes `ready` |
 
 Everything else (discovering, testing, writing, proving, later healing) needs nobody.

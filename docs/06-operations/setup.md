@@ -39,7 +39,7 @@ cp .env.example .env              # then fill it in YOURSELF
 |---|---|
 | `.\.venv\Scripts\python -m ...` | `.venv/bin/python -m ...` |
 | `Copy-Item .env.example .env` | `cp .env.example .env` |
-| mypy / import-linter blocked by Smart App Control | mypy / import-linter run normally |
+| import-linter 2.x blocked by Smart App Control (use `scripts/lint_imports_laptop.py`) | mypy / import-linter run normally |
 | WebKit = Safari-like engine | WebKit on macOS = closest to real Safari |
 
 Always call tools through Python (`.\.venv\Scripts\python -m ruff ...`): see "Windows Smart App
@@ -57,7 +57,7 @@ Control" below.
 ## Troubleshooting
 | Problem | Check |
 |---|---|
-| `DLL load failed ... An Application Control policy has blocked this file` (mypy, import-linter) or "Permission denied" on `.venv\Scripts\*.exe` | **Windows Smart App Control** blocks unsigned native add-ons. Ruff, pytest and Playwright work; mypy and import-linter then only run in Jenkins/Docker. Fix: run checks in Docker/WSL, or ask IT. Turning Smart App Control off can't be undone without reinstalling Windows, so don't do it casually |
+| `DLL load failed ... An Application Control policy has blocked this file` (mypy, import-linter) or "Permission denied" on `.venv\Scripts\*.exe` | **Windows Smart App Control** blocks unsigned native add-ons. Ruff, pytest, Playwright and mypy (`python -m mypy`, uncompiled) work. For import-linter use the stand-in: `python -m venv .venv-lint`, `.venv-lint\Scripts\python -m pip install "grimp<3" "import-linter<1.12"`, then `.venv-lint\Scripts\python scripts\lint_imports_laptop.py` (same contracts). Fix: run checks in Docker/WSL, or ask IT. Turning Smart App Control off can't be undone without reinstalling Windows, so don't do it casually |
 | Lock file installs fail on Linux | Windows-only packages in `requirements.lock` must keep `; sys_platform == "win32"` markers (re-add after `pip-compile`) |
 | `SafetyViolationError` | URL host not in `ALLOWED_HOSTS` |
 | DB preflight fails | DB user must be read-only; VPN / network access |

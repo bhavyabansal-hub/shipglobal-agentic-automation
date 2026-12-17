@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import Browser as PwBrowser
-from playwright.sync_api import BrowserContext, Error, Page, Playwright, sync_playwright
+from playwright.sync_api import BrowserContext, BrowserType, Error, Page, Playwright, sync_playwright
 
 from sgauto.core.browser.accounts import Account, AccountPool, accounts_for
 from sgauto.core.browser.navigator import Navigator
@@ -102,7 +102,7 @@ class SessionManager:
                 self._browser = self._launch(self._pw)
         return self._browser
 
-    def _engine(self, pw: Playwright) -> tuple[Any, str | None]:
+    def _engine(self, pw: Playwright) -> tuple[BrowserType, str | None]:
         """(browser type, channel) for the configured browser."""
         channel = self.s.root.defaults.session.chromium_channel
         match self.s.browser:

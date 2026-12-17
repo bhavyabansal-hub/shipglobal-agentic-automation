@@ -127,7 +127,7 @@ from sgauto.core.steps import (
 )
 from sgauto.core.wait import next_cron_slot, poll_until, wait_for_cron
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"
 
 __all__ = [
     "Account",

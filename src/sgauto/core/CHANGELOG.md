@@ -2,6 +2,13 @@
 
 Core is `0.x` until the end of Phase 5a, then v1 and locked (D-39). Newest first.
 
+## 0.5.3 (2026-12-17, mypy strict clean)
+- First mypy `--strict` run: 34 errors fixed, no behaviour change. `poll_until` is typed so a
+  check answering `None` for "not yet" returns the real type; `RouteLike.name` is read-only;
+  `AllOf` / `AnyOf` parts typed; event fields passed as typed dicts; a skill's effect is read
+  through `_effect_of` (never assumed READ_ONLY); pymysql connection protocol matches the stubs.
+- import-linter: all contracts kept.
+
 ## 0.5.2 (2026-12-17, second code review fixes)
 - Safety stops are never hidden: a `SafetyViolationError` raised while the agent helps goes up
   unchanged (`assist.ask`), the page is checked for staging after every answer, and the retry of

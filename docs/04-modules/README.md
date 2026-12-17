@@ -20,6 +20,10 @@ docs/04-modules/<m>.md
 pytest marker <m> in pyproject.toml
 ```
 
+Background: `knowledge/bible/<m>.md`, the module's part of the product bible (D-53). It is read
+first to write `docs/04-modules/<m>.md`; the business rules proposed from it count only once a
+person approves them.
+
 `python -m sgauto new-module <m>` (Phase 1) creates all of these from `templates/module/` and
 creates the module's file `config/modules/<m>.yaml` (everything about the module, D-50).
 

@@ -59,11 +59,8 @@ def _scope(root: Page | Locator, scope: Scope) -> Locator:
     """The scope's unique visible region (raises when missing or not unique)."""
     base = root if scope.parent is None else _scope(root, scope.parent)
     if scope.role:
-        loc = (
-            base.get_by_role(scope.role, name=scope.name, exact=True)
-            if scope.name
-            else base.get_by_role(scope.role)
-        )  # type: ignore[arg-type]
+        role: Any = scope.role  # any ARIA role string; Playwright types it as a Literal
+        loc = base.get_by_role(role, name=scope.name, exact=True) if scope.name else base.get_by_role(role)
     else:
         loc = base.locator(scope.css or "")
     if scope.has_text:

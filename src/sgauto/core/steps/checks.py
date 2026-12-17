@@ -63,7 +63,9 @@ class _Simple(Check):
 
 class AllOf(Check):
     def __init__(self, parts: tuple[Check, ...]):
-        self.parts = tuple(p for c in parts for p in (c.parts if isinstance(c, AllOf) else (c,)))
+        self.parts: tuple[Check, ...] = tuple(
+            p for c in parts for p in (c.parts if isinstance(c, AllOf) else (c,))
+        )
 
     def evaluate(self, page: Page) -> CheckResult:
         for part in self.parts:
@@ -78,7 +80,9 @@ class AllOf(Check):
 
 class AnyOf(Check):
     def __init__(self, parts: tuple[Check, ...]):
-        self.parts = tuple(p for c in parts for p in (c.parts if isinstance(c, AnyOf) else (c,)))
+        self.parts: tuple[Check, ...] = tuple(
+            p for c in parts for p in (c.parts if isinstance(c, AnyOf) else (c,))
+        )
 
     def evaluate(self, page: Page) -> CheckResult:
         seen, unknown = [], False
@@ -244,7 +248,8 @@ def dialog_closed(fp: Fingerprint) -> Check:
 
 
 class RouteLike(Protocol):
-    name: str
+    @property
+    def name(self) -> str: ...
 
     def matches(self, url: str) -> bool: ...
 

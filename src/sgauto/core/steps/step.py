@@ -130,6 +130,12 @@ def _describe(check: CheckOrFactory) -> str:
     return check.describe() if isinstance(check, Check) else "(depends on the inputs)"
 
 
+def _effect_of(fn: StepFunction[Any, Any]) -> Effect:
+    if fn.spec.effect is None:  # __set_name__ refuses this first; never assume READ_ONLY
+        raise ConfigError(f"skill step {fn.name} needs an effect=")
+    return fn.spec.effect
+
+
 def _register_skill(owner: type, method: str, fn: StepFunction[Any, Any]) -> None:
     missing = [a for a in ("panel", "module", "actor") if not isinstance(getattr(owner, a, None), str)]
     if missing:
@@ -144,7 +150,7 @@ def _register_skill(owner: type, method: str, fn: StepFunction[Any, Any]) -> Non
             does=fn.spec.does,
             needs=_describe(fn.spec.needs),
             result=_describe(fn.spec.result),
-            effect=fn.spec.effect,  # always given for a skill (checked in __set_name__)
+            effect=_effect_of(fn),
             owner=owner,
             method=method,
             inputs_model=inputs_model(name, fn.fn),
@@ -188,7 +194,12 @@ def _run[R](fn: StepFunction[Any, R], owner: Any, args: tuple[Any, ...], kwargs:
         raise ConfigError(f"step {fn.name} has no result check")
     info = StepInfo(fn.name, fn.spec.does, needs.describe() if needs else "nothing", result.describe())
     track = current_test()
-    common = {"run_id": run_id(), "test_id": track.test_id, "step": fn.spec.does, "actor": actor}
+    common: dict[str, Any] = {
+        "run_id": run_id(),
+        "test_id": track.test_id,
+        "step": fn.spec.does,
+        "actor": actor,
+    }
     timeouts = settings().root.defaults.timeouts_ms
     started = time.monotonic()
     bus().publish(StepStarted(**common))

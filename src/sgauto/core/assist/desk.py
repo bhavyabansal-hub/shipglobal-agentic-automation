@@ -17,6 +17,7 @@ import logging
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Any
 
 from playwright.sync_api import Error, Page
 
@@ -144,7 +145,12 @@ def ask(
         error=error,
         evidence=_evidence(page, track.troubles, track.test_id),
     )
-    common = {"run_id": run, "test_id": track.test_id, "step": step.does if step else None, "actor": actor}
+    common: dict[str, Any] = {
+        "run_id": run,
+        "test_id": track.test_id,
+        "step": step.does if step else None,
+        "actor": actor,
+    }
     bus().publish(TroubleRaised(**common, error_code=error.code, message=redact(str(error))))
     ctx = AssistContext(page, observer_for(page) if page else None, skills, run_state())
     try:
