@@ -8,6 +8,7 @@ from sgauto.core.errors.errors import (
     AppBehaviourError,
     BlockedError,
     ConfigError,
+    DbError,
     InfraError,
     LocatorNotFoundError,
     NotUniqueError,
@@ -17,6 +18,7 @@ from sgauto.core.errors.errors import (
     SessionExpiredError,
     SgautoError,
     StepSkippedByHuman,
+    WaitTimeoutError,
 )
 
 __all__ = [
@@ -24,6 +26,7 @@ __all__ = [
     "AppBehaviourError",
     "BlockedError",
     "ConfigError",
+    "DbError",
     "InfraError",
     "LocatorNotFoundError",
     "NotUniqueError",
@@ -33,4 +36,5 @@ __all__ = [
     "SessionExpiredError",
     "SgautoError",
     "StepSkippedByHuman",
+    "WaitTimeoutError",
 ]

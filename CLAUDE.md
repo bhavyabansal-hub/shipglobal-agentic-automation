@@ -18,6 +18,8 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
   `docs/02-architecture/core-contract.md`. Agent hooks: `docs/02-architecture/agent-hooks.md`.
 - **Staging only.** **DB read-only** (SELECT only, never write test data to the DB; use a
   provisioner through the UI/API). **No secrets** in code, docs, logs or chat; never read `.env`.
+- **One DB model per table** (D-52): `domain/db/models/<table>_model.py` (flat, no subfolders), one `DbModel` class
+  with `TABLE = "<table>"`, and its queries read FROM that table only. Checked by the architecture tests.
 - Locators only in `*_locators.py`, as fingerprints; a match must be visible, enabled, unique.
 - No `time.sleep` and no direct `os.getenv` / `os.environ` outside `core/config/env.py` (ruff bans).
 - Every action verifies its effect; every assertion must be able to fail; known bugs are strict xfail.
@@ -45,6 +47,46 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 
 ## Change log
 Newest first.
+
+- 2026-12-17: Second `/code-review` (all of Phase 1) found 5 issues, all fixed with tests (core
+  0.5.2): safety stops never hidden during agent help, every skill needs `effect=`, an old toast
+  cannot prove a new click, `~has_text` fails on a missing element, no double submit after a click
+  error; plus a related gap found while fixing (agent changes no longer count as a click's effect).
+
+- 2026-12-17: `/code-review` of chunk 5 found 9 issues, all fixed with tests (core 0.5.1): no double
+  submit on slow clicks, checks never pass on a guess, stricter click proof, placeholders, routes
+  per host, skill inputs as JSON, step failure events.
+
+- 2026-12-17: Phase 1 chunk 5 (core 0.5.0): smart locators + fingerprint capture, checks + `@step`,
+  skills, help desk (H3), verified actions, BasePage / BaseComponent / Route; architecture checks
+  for locator files and steps; 29 new real-browser unit tests.
+
+- 2026-12-16: `/code-review` of chunk 4 found 7 issues, all fixed with tests (core 0.4.1): OS-lock
+  leases, atomic saved logins, ready check, persistent profiles, stronger redaction.
+
+- 2026-12-16: Phase 1 chunk 4 (core 0.4.0): browser sessions, saved logins, vendor account leases,
+  navigator + host guard, observer (H4) with redaction, `BaseActor`; 16 real-browser unit tests
+  against a local fake app.
+
+- 2026-12-16: `/code-review` of chunk 3 found 6 issues, all fixed with tests (core 0.3.1); verified
+  with 2 real xdist workers that they share one run id.
+
+- 2026-12-16: Phase 1 chunk 3 (core 0.3.0): event bus (H6), run state + ownership + checkpoints
+  (H8), `poll_until` / `wait_for_cron`; 30 new unit tests.
+
+- 2026-12-16: macOS/Linux setup steps in `docs/06-operations/setup.md`; ruff `PTH` rule (pathlib only).
+
+- 2026-12-16: DB connections now also close automatically at process exit (core 0.2.2).
+
+- 2026-12-16: `/code-review` of Phase 1 found 4 DB bugs, all fixed with tests (core 0.2.1): `%%`
+  handling, same param escaping, TLS required + verified (`DB_SSL_CA`), no connection leak.
+
+- 2026-12-16: D-52 one DB model per table (file name, `TABLE`, queries FROM own table), enforced by
+  an architecture test; hard rule added above. Models folder is flat: `domain/db/models/<table>_model.py`.
+
+- 2026-12-16: Phase 1 chunk 2 (core 0.2.0): read-only DB engine in `core/db` (pool proven read-only,
+  query checks, typed rows, `DbModel`), `DbError`, `defaults.db` limits; architecture check for
+  static SQL; 30 new unit tests (`tests/unit/core/test_db.py`).
 
 - 2026-12-16: D-51 test function = test case (like the API repo); YAML cases removed; business rules
   in `docs/04-modules/<m>.md`; architecture checks for test docstring, tcms id, markers, rules section.

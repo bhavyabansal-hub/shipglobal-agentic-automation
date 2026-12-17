@@ -17,7 +17,7 @@
 | **Smart locator** | The engine that tries a fingerprint's strategies in order and checks uniqueness |
 | **Drift** | When a fallback strategy was needed because the main one stopped working |
 | **Oracle** | Business rule written as code: what *should* happen |
-| **Model** | One DB table's read-only queries (`domain/db/models/…`) |
+| **Model** | One DB table's read-only queries (`domain/db/models/<table>_model.py`, one file per table) |
 | **Builder** | Creates valid, unique test data |
 | **Matrix** | List of edge cases for a form (empty, too long, special characters…) |
 | **Provisioner** | Creates prerequisite data before tests |

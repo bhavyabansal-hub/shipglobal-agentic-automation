@@ -192,3 +192,86 @@ skills, help desk, verified actions; (6) widgets, visual, reporting, `doctor`, `
   rules in section 2 of `docs/04-modules/<m>.md`; manual cases in TCMS; `tcms-sync` collects tests
   via pytest. Removed YAML test cases (`TestCase`, `cases:`); added architecture checks (every test
   has docstring, tcms id, markers; every module doc has Business rules). 171 unit tests pass.
+- **2026-12-16 (later):** Owner said "go for part 2". **Phase 1 chunk 2 built (core 0.2.0): the
+  read-only DB engine.** Every connection is made read-only and checked before use, queries are
+  checked before they are sent (one SELECT, `%s` params only, LIMIT required), results come back
+  as typed rows, params are never logged, one pool per worker. `DbModel` is the base for table
+  models (renamed from `BaseModel` in the docs to avoid a clash with pydantic). 201 unit tests pass
+  (all with a fake DB; the real staging DB is checked once the owner gives a read-only DB user).
+  Next: chunk 3 (events, run state + checkpoints, waits).
+- **2026-12-16 (later):** Owner asked how DB models are made and set a permanent rule: **each table
+  has its own model with its own queries (D-52)**. Added as a hard rule in `CLAUDE.md`, in
+  `db-access.md`, and as an architecture test (file `<table>_model.py`, one `DbModel` with
+  `TABLE`, every query reads FROM that table). Proven with a good and a bad sample file.
+- **2026-12-16 (later):** Owner: keep models simple, **one flat folder** `domain/db/models/` with
+  `vendor_model.py`, `orders_model.py` ... (no module subfolders, no `common/`). D-52 updated; the
+  architecture test now also refuses subfolders.
+- **2026-12-16 (later):** Discussed Claude Code skills: not part of test runs, but used while
+  building (owner agreed). Ran `/code-review` on Phase 1: 4 real bugs in the DB engine, all fixed
+  with tests: literal `%%` wrongly refused; different escaping with/without params; `DB_SSL=true`
+  did not require or verify TLS (now required + verified, optional `DB_SSL_CA`); connection leak
+  when the read-only setup failed. Plan: `/code-review` after every part, aim check at end of
+  Phase 1. 205 unit tests pass.
+- **2026-12-16 (later):** Owner asked about singleton connections, closing them, and LLD /
+  maintenance. Found a gap: `close_database()` existed but nothing called it yet (planned for the
+  Phase 2 pytest teardown); added an automatic close at process exit as a safety net (core 0.2.2).
+  Explained the connection limits and the design principles used. 206 unit tests pass.
+- **2026-12-16 (later):** Owner asked whether the scripts run on a Mac. Checked: no OS-specific code
+  (paths via pathlib, UTF-8 everywhere, Windows-only packages marked `win32` in the lock file, the
+  agent's local socket is 127.0.0.1 via `multiprocessing.connection`). Added ruff `PTH` rule (paths
+  only through pathlib) and macOS/Linux setup steps in `06-operations/setup.md`. Not yet run on a
+  real Mac; Jenkins (Linux Docker) proves the Unix side on every build.
+- **2026-12-16 (later):** Owner said "continue". **Phase 1 chunk 3 built (core 0.3.0):** event bus
+  (live step updates; a broken listener never stops a run), run state (run id shared by all
+  workers, unique names, "did this run create it?" guard, checkpoints for resume; one file per
+  worker), waits (`poll_until`, `wait_for_cron`; the only place allowed to sleep). 236 unit tests
+  pass. Code review run on chunk 3.
+- **2026-12-16 (later):** Code review of chunk 3 found 6 issues, all fixed with tests (core 0.3.1):
+  parallel workers each made their own run id (now made once in the main process, proven with 2
+  real workers); names could repeat after `--resume`; a forked process could overwrite another's
+  state file (now one file per process); Windows file-lock errors (now retried); `poll_until`
+  treated 0 as "not yet" (now documented: ask for the condition); unchecked run id path. 241 unit
+  tests pass.
+- **2026-12-16 (later):** Owner asked for a second full code review: no important findings. Owner
+  said "continue". **Phase 1 chunk 4 built (core 0.4.0):** browser per worker, one context per
+  actor, saved logins (`.auth/`, expire after 8 h), fresh / persistent / attach modes, vendor
+  account leases (lock files, shard slices), navigator with host guard before and after, observer
+  (errors, failed requests, dialogs, tabs; redacts passwords, tokens and account names; stops the
+  next step if a click left staging). Login screens are given by the ui layer (core stays
+  ShipGlobal-free). 16 real-browser tests against a local fake app; 257 unit tests pass.
+- **2026-12-16 (later):** Code review of chunk 4 found 7 issues, all fixed with tests (core 0.4.1):
+  two workers could lease the same vendor (now OS file locks, freed even after a crash; proven
+  with a real crashing process); Windows lock-file errors; a half-written saved login broke logins
+  (now atomic + auto-recover); the ready check was skipped with a reused login and failed on
+  redirects; persistent mode clashed on one profile folder; e-mails could slip through redaction
+  when URL-encoded or upper-case. 263 unit tests pass (22 in a real browser).
+- **2026-12-17:** Owner asked what happens in TCMS after cases and scripts exist (answer: sync
+  marks cases automated, Run button -> local runner -> live steps -> result per case, tester
+  answers agent questions), whether the agent works by itself (yes: L1 memory and L2 Claude fix
+  most problems alone; L3 asks a person only as last resort, only where one is present, 10 min
+  timeout, Jenkins never asks), and whether it can be "perfect" (no honest promise: live heals are
+  automatic, real bugs are never hidden, permanent script changes need one approval click,
+  everything is measured; auto-merge of locator-only fixes can be decided later on real data).
+  Owner said "continue with part 5". **Phase 1 chunk 5 built (core 0.5.0):** smart locators
+  (visible + enabled + unique, fallback grace period, drift log, cache, element descriptions for
+  the healer), checks and `@step`, skills with strict typed inputs, the help desk with all safety
+  rules, verified actions (each proves its effect), BasePage / BaseComponent / Route. New
+  architecture checks: locators only in `*_locators.py`, every public page/flow method is a
+  `@step`, flow steps have an effect. 292 unit tests pass.
+- **2026-12-17 (later):** Code review of chunk 5 found 9 issues, all fixed with tests (core 0.5.1):
+  a slow "Create" click could be clicked twice after a heal (now the effect is re-checked first);
+  "not visible" checks could pass while the page was changing or matched twice; clicks on pages
+  that change by themselves (clocks) counted as verified; a missing `{order_id}` was searched as
+  text (now an error at once); an unbuildable agent candidate crashed the action; the observer's
+  dialog count could be fooled; skills refused dates/enums; non-core errors left steps open;
+  admin routes could match vendor pages on another host. 303 unit tests pass.
+- **2026-12-17 (review 2):** Owner asked for a full code review of everything built so far and to
+  fix any real problem now, before the code grows. Review found 5 issues, all real, all fixed
+  with tests (core 0.5.2): a safety stop (browser left staging) raised during agent help was
+  turned into a normal "element not found" error; a page step marked `skill=True` without
+  `effect=` was listed as READ_ONLY (recovery could have used a data-changing step); `click(expect=)`
+  passed when the expected toast was already on screen; `~has_text(...)` passed when the element
+  was missing (error page); a click that raised after reaching the app could be clicked again.
+  While fixing, one more gap showed up and was fixed: after the agent closed a popup, its own page
+  change counted as the click's effect. Rule now: a click that happened with no `expect=` is
+  never retried, so every data-changing click should give `expect=`. 310 unit tests pass.

@@ -32,6 +32,25 @@ class Timeouts(Strict):
     dialog: int = Field(gt=0)
 
 
+class DbLimits(Strict):
+    """Read-only DB engine limits (db-access.md layer 6)."""
+
+    pool_size: int = Field(ge=1, le=10)
+    connect_timeout_s: int = Field(ge=1)
+    query_timeout_s: int = Field(ge=1)
+    max_rows: int = Field(ge=1)
+    idle_s: int = Field(ge=1)  # an idle connection older than this is pinged before reuse
+
+
+class SessionLimits(Strict):
+    """Browser sessions, logins and account leases (actors-and-sessions.md)."""
+
+    chromium_channel: Literal["chrome", "msedge"] | None  # installed browser; None = Playwright's own
+    auth_max_age_h: float = Field(gt=0)  # saved logins older than this are not reused
+    lease_wait_s: float = Field(gt=0)  # how long a test waits for a free pooled account
+    observer_events: int = Field(ge=10)  # recent browser events kept per actor
+
+
 class Defaults(Strict):
     environment: str
     browser: Browser
@@ -40,6 +59,8 @@ class Defaults(Strict):
     viewport: Viewport
     server_timezone: str
     timeouts_ms: Timeouts
+    db: DbLimits
+    session: SessionLimits
 
 
 class Environment(Strict):
@@ -203,4 +224,5 @@ class DbSettings(Strict):
     name: str
     user: str
     password: SecretStr
-    ssl: bool
+    ssl: bool  # true = TLS required and verified
+    ssl_ca: str | None = None  # CA file for a private CA (DB_SSL_CA)

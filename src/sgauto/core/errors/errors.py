@@ -73,6 +73,18 @@ class SessionExpiredError(InfraError):
     code = "SG106"
 
 
+class WaitTimeoutError(InfraError):
+    """poll_until() gave up: the expected thing did not happen in time."""
+
+    code = "SG108"
+
+
+class DbError(InfraError):
+    """The read-only database could not answer (connection, timeout, row shape)."""
+
+    code = "SG107"
+
+
 # --- results and bugs: never healed ------------------------------------------------------------
 
 

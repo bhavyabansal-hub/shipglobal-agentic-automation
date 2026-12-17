@@ -23,17 +23,18 @@ it has a contract.
 | Browser | `SessionManager`, `AccountPool`, `Navigator`, `BrowserMode` |
 | Observer (H4) | `observe()`, `Observation` |
 | Actors | `BaseActor` |
-| Locators (H5) | `Fingerprint`, `Scope`, `LocatorSpec`, `smart_locator()`, `register_strategy()`, `ElementFingerprint`, `set_fingerprint_sink()` |
+| Locators (H5) | `Fingerprint`, `Scope`, `LocatorSpec`, `name_fingerprints()`, `smart_locator()`, `register_strategy()`, `ElementFingerprint`, `set_fingerprint_sink()` |
 | Steps (H1) | `step` decorator (does / needs / result / effect / skill), `Effect`, `Check`, `CheckResult`, check builders (`on_page`, `visible`, `hidden`, `enabled`, `has_text`, `has_value`, `count_is`, `url_matches`, `toast_shown`, `dialog_open`, `dialog_closed`) |
 | Skills (H2) | `skills` registry, `SkillSpec` |
-| Help desk (H3) | `Assist`, `NoAssist`, `set_assist()`, `Trouble`, `TroubleKind`, `Resolution`, `ResolutionKind`, `AssistContext`, `Level` |
-| Actions | `verified` (click, fill, select, check, upload), `ui_signals` |
+| Help desk (H3) | `Assist`, `NoAssist`, `set_assist()`, `Trouble`, `TroubleKind`, `Resolution`, `ResolutionKind`, `AssistContext`, `StepInfo`, `EvidenceRefs`, `Level`, `track_test()` |
+| Actions | `verified` (click, fill, select, check, upload; each proves its effect, values never in errors), `ui_signals` (`set_loaders`, `wait_until_idle`, `toasts`, `wait_for_toast`) |
 | Widgets | date picker, searchable dropdown, hidden select, dialog, carousel, tabs, data table, toast |
 | Visual | `compare_screenshot()` (masks, threshold, baseline path) |
-| Base classes | `BasePage`, `BaseComponent`, `BaseModel`, `Route`, `PageSignature` (H7) |
+| Base classes | `BasePage`, `BaseComponent`, `DbModel` + `Row` (table models, typed rows), `Route`, `PageSignature`, `register_route()`, `match_route()` (H7) |
+| DB | `database()`, `close_database()`, `Database` (`fetch_one`, `fetch_all`, `fetch_value`, `check_read_only`), `DbError` |
 | HTTP | `HttpClient` (API-ready) |
-| State (H8) | `run_id()`, `unique_name()`, `run_state`, `is_owned_by_run()`, `checkpoint()` |
-| Waits | `poll_until()`, `wait_for_cron()` |
+| State (H8) | `run_id()`, `worker_id()`, `unique_name()`, `run_state()`, `is_owned_by_run()`, `checkpoint()`, `load_run()` |
+| Waits | `poll_until(check, timeout_s=, message=, retry_on=)` (waits for a TRUTHY answer; raises `WaitTimeoutError`), `wait_for_cron()`, `next_cron_slot()`; the only place allowed to sleep |
 | Events (H6) | `events` bus + event types |
 | Errors (H9) | `SafetyViolationError`, `ConfigError`, infra errors, `AppBehaviourError`, `StepSkippedByHuman` |
 | Constants | timeouts, browsers, tags, suites, confidence, levels, strategy kinds, error codes |

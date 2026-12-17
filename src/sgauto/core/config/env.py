@@ -56,3 +56,26 @@ def require(name: str) -> str:
 
 def is_set(name: str) -> bool:
     return get(name) is not None
+
+
+_SECRET_WORDS = ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "DSN", "COOKIE", "_USERS", "_USER")
+_MIN_SECRET_LEN = 4
+
+
+def secret_values() -> list[str]:
+    """Values that must never appear in logs, reports or agent prompts (passwords, tokens, the
+    test account names ...). Longest first, so a redactor replaces whole values."""
+    found = {
+        v.strip()
+        for k, v in _all().items()
+        if any(word in k.upper() for word in _SECRET_WORDS) and len(v.strip()) >= _MIN_SECRET_LEN
+    }
+    parts = {p.strip() for v in found for p in v.split(",") if len(p.strip()) >= _MIN_SECRET_LEN}
+    return sorted(found | parts, key=len, reverse=True)
+
+
+def export(name: str, value: str) -> None:
+    """Set a NON-secret value for this process and the worker processes it starts (e.g. SG_RUN_ID)."""
+    os.environ[name] = value
+    if _values is not None:
+        _values[name] = value

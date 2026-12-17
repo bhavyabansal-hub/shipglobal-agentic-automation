@@ -4,3 +4,53 @@ Resolution (use candidate, recovered-retry, skip by human, app bug, give up). Co
 answer itself; agent errors re-raise the original error. Default NoAssist always gives up.
 See docs/02-architecture/agent-hooks.md.
 """
+
+from sgauto.core.assist.desk import (
+    MAX_TROUBLES_PER_TEST,
+    TrackedTest,
+    ask,
+    assist_active,
+    current_step,
+    current_test,
+    healed,
+    rejected,
+    set_assist,
+    step_scope,
+    track_test,
+)
+from sgauto.core.assist.types import (
+    ALLOWED,
+    Assist,
+    AssistContext,
+    EvidenceRefs,
+    NoAssist,
+    Resolution,
+    ResolutionKind,
+    StepInfo,
+    Trouble,
+    TroubleKind,
+)
+
+__all__ = [
+    "ALLOWED",
+    "MAX_TROUBLES_PER_TEST",
+    "Assist",
+    "AssistContext",
+    "EvidenceRefs",
+    "NoAssist",
+    "Resolution",
+    "ResolutionKind",
+    "StepInfo",
+    "TrackedTest",
+    "Trouble",
+    "TroubleKind",
+    "ask",
+    "assist_active",
+    "current_step",
+    "current_test",
+    "healed",
+    "rejected",
+    "set_assist",
+    "step_scope",
+    "track_test",
+]

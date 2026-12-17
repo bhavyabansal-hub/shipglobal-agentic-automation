@@ -21,6 +21,8 @@ coverage.xml
 # runtime output (never committed)
 /artifacts/
 /.auth/
+/.locks/
+/.browser-profiles/
 /state/
 /logs/
 /test-results/

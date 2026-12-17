@@ -5,7 +5,7 @@
 | File | Holds |
 |---|---|
 | `.env` (git-ignored) | Secrets and per-machine values (keys in `.env.example`) |
-| `config/root.yaml` | Environments, defaults (browser, headless, setup ui/api, viewport, timeouts), server timezone |
+| `config/root.yaml` | Environments, defaults (browser, headless, setup ui/api, viewport, timeouts, `db` limits: pool size, timeouts, max rows; `session`: browser channel, login reuse, lease wait), server timezone |
 | `config/actors.yaml` | Roles → panel, login route, env-var **names**, pool |
 | `config/modules/<m>.yaml` | **Settings of one module** (D-50, D-51): `module` (= file name), `enabled`, `status`, `scripts` (`none` / `draft` / `ready`), `panels`, `owners`, `depends_on`, `setup` (`ui` / `api` / `null` = default), `settings` (the module's own values). No test cases (they are the test functions). Copy `_template.yaml` |
 | `config/suites/<suite>.yaml` | `name`, `include_markers`, `exclude_markers`, `browsers`, `workers`, `retries`, `timeout_minutes`, `agent` |
@@ -26,7 +26,11 @@
 | `APPROVER_USER`, `APPROVER_PASSWORD` | Approver actor (different from admin) |
 | `VENDOR_USERS`, `VENDOR_PASSWORD` | Vendor account pool |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` (SELECT-only), `DB_PASSWORD`, `DB_SSL` | Database |
+| `DB_SSL_CA` | Optional CA file when the staging DB uses a private certificate authority |
 | `BROWSER`, `HEADLESS` | Browser defaults |
+| `BROWSER_MODE` | `fresh` (default) / `persistent` / `attach` |
+| `CDP_URL` | Attach mode: a local Chrome, e.g. `http://127.0.0.1:9222` |
+| `SG_SHARD` | Jenkins shard `i/n`: this shard's slice of the vendor pool (D-42) |
 | `TCMS_URL`, `TCMS_TOKEN`, `RUNNER_NAME` | TCMS live runner |
 | `ANTHROPIC_API_KEY`, `AGENT_MEMORY_DSN` | Agent (Phase 5a). Memory DSN: shared MySQL schema or `sqlite:///state/agent_memory.db`; never `qa_1` |
 | `GITHUB_TOKEN` | Optional: only when `fixes.mode: pr` (fine-grained, pull-request rights only) |

@@ -183,7 +183,7 @@ shipglobal-agentic-automation/
 │   │   ├── logging/        # logger + secret redaction
 │   │   └── reporting/      # summary, failure classifier, bug report, JUnit/HTML
 │   ├── domain/             # constants/ (incl. known bugs, known popups), routes/ (+ page
-│   │                       # signatures), messages/, db/models/, oracles/ (per module)
+│   │                       # signatures), messages/, db/models/ (one <table>_model.py per table, flat), oracles/ (per module)
 │   ├── ui/
 │   │   ├── pages/{admin,vendor}/{common,<module>}/   # <name>_page.py + <name>_locators.py
 │   │   ├── flows/{admin,vendor}/{common,<module>}/
@@ -342,7 +342,7 @@ fail exactly as plain scripts.
 - **Page:** route + page signature in `domain/routes` → `ui/pages/<panel>/<module>/<name>_locators.py`
   → `<name>_page.py` (every public method a `@step` with a `result` check) → used from a flow.
 - **Flow (skill):** `@step(..., skill=True, effect=...)` with typed inputs and a `result` check.
-- **DB check:** a static SQL method on the table's model in `domain/db/models/<module>/`.
+- **DB check:** a static SQL method on the table's model, `domain/db/models/<table>_model.py`.
 - **Test:** right folder + required markers (+ `tcms(case_id)` when the case exists in TCMS).
 - **Suite:** a new YAML in `config/suites/`.
 - **Known bug:** id in `domain/constants/<module>/known_bugs.py` (with its failure signature) +

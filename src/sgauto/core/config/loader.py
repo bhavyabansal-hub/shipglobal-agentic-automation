@@ -23,7 +23,7 @@ from sgauto.core.config.models import (
     RootConfig,
     Suite,
 )
-from sgauto.core.constants.enums import Browser
+from sgauto.core.constants.enums import Browser, BrowserMode
 from sgauto.core.errors.errors import ConfigError
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -42,6 +42,9 @@ class Settings:
     agent: AgentConfig
     browser: Browser
     headless: bool
+    browser_mode: BrowserMode
+    cdp_url: str | None  # attach mode only: local Chrome started with --remote-debugging-port
+    shard: tuple[int, int]  # (index, count), 1-based; (1, 1) = not sharded (D-42)
     allowed_hosts: tuple[str, ...]
     admin_url: str | None
     vendor_url: str | None
@@ -130,6 +133,7 @@ def _db(default_name: str) -> DbSettings | None:
         user=env.require("DB_USER"),
         password=SecretStr(env.require("DB_PASSWORD")),
         ssl=_parse_bool("DB_SSL", env.get("DB_SSL", "true") or "true"),
+        ssl_ca=env.get("DB_SSL_CA") or None,
     )
 
 
@@ -172,6 +176,11 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
     except ValueError as exc:
         raise ConfigError(f"BROWSER must be one of {[b.value for b in Browser]}") from exc
     headless_raw = env.get("HEADLESS")
+    mode_raw = env.get("BROWSER_MODE", BrowserMode.FRESH.value) or BrowserMode.FRESH.value
+    try:
+        browser_mode = BrowserMode(mode_raw)
+    except ValueError as exc:
+        raise ConfigError(f"BROWSER_MODE must be one of {[m.value for m in BrowserMode]}") from exc
 
     _settings = Settings(
         root_dir=root,
@@ -184,12 +193,34 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
         headless=root_cfg.defaults.headless
         if headless_raw is None
         else _parse_bool("HEADLESS", headless_raw),
+        browser_mode=browser_mode,
+        cdp_url=_cdp_url(env.get("CDP_URL")),
+        shard=_shard(env.get("SG_SHARD")),
         allowed_hosts=_hosts(env.get(env_cfg.allowed_hosts_env)),
         admin_url=_url(env_cfg.admin_url_env),
         vendor_url=_url(env_cfg.vendor_url_env),
         db=_db(env_cfg.db_name),
     )
     return _settings
+
+
+def _cdp_url(raw: str | None) -> str | None:
+    """Attach mode may only connect to a Chrome on THIS machine."""
+    if raw is None:
+        return None
+    parts = urlsplit(raw)
+    if parts.scheme not in ("http", "ws") or parts.hostname not in ("127.0.0.1", "localhost"):
+        raise ConfigError("CDP_URL must point to this machine, e.g. http://127.0.0.1:9222")
+    return raw
+
+
+def _shard(raw: str | None) -> tuple[int, int]:
+    if raw is None:
+        return (1, 1)
+    index, _, count = raw.partition("/")
+    if not (index.isdigit() and count.isdigit()) or not 1 <= int(index) <= int(count):
+        raise ConfigError("SG_SHARD must look like 2/4 (this shard / number of shards)")
+    return (int(index), int(count))
 
 
 def settings() -> Settings:

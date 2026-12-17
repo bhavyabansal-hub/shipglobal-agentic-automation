@@ -9,7 +9,7 @@ A **module** is one business area tested end to end across the admin and vendor 
 
 ```
 config/modules/<m>.yaml
-src/sgauto/domain/constants/<m>/ · domain/routes/ · domain/messages/ · domain/db/models/<m>/ · domain/oracles/<m>/
+src/sgauto/domain/constants/<m>/ · domain/routes/ · domain/messages/ · domain/db/models/<table>_model.py · domain/oracles/<m>/
 src/sgauto/ui/pages/admin/<m>/ · ui/pages/vendor/<m>/
 src/sgauto/ui/flows/admin/<m>/ · ui/flows/vendor/<m>/
 actors: admin.<m>.* · approver.<m>.* · vendor.<m>.*

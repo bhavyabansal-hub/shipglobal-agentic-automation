@@ -3,7 +3,9 @@
 > Status: Draft
 
 ## Requirements
-- Python 3.12 (Windows: per-user install, on PATH)
+- Python 3.12 (Windows: per-user install, on PATH; macOS: `brew install python@3.12` or python.org)
+- Works on **Windows, macOS and Linux** (Jenkins runs Linux in Docker, so every build also proves
+  Linux). Only the commands below differ.
 - Git, Google Chrome (or run `python -m playwright install chromium`)
 - Access to staging hosts and the `qa_1` DB (SELECT-only user)
 - Docker (optional locally, required on Jenkins agents)
@@ -19,6 +21,26 @@ py -3.12 -m venv .venv
 Copy-Item .env.example .env      # then fill it in YOURSELF; never paste values in chat or commits
 .\.venv\Scripts\python -m sgauto doctor      # Phase 1: checks keys (names only), hosts, DB, browser
 ```
+
+## Steps (macOS / Linux terminal)
+```bash
+git clone <github url> shipglobal-agentic-automation
+cd shipglobal-agentic-automation
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.lock     # Windows-only packages are skipped automatically
+.venv/bin/python -m pip install --no-deps -e .
+.venv/bin/python -m pre_commit install
+cp .env.example .env              # then fill it in YOURSELF
+.venv/bin/python -m playwright install chromium webkit   # or use installed Google Chrome
+.venv/bin/python -m sgauto doctor
+```
+
+| Windows | macOS / Linux |
+|---|---|
+| `.\.venv\Scripts\python -m ...` | `.venv/bin/python -m ...` |
+| `Copy-Item .env.example .env` | `cp .env.example .env` |
+| mypy / import-linter blocked by Smart App Control | mypy / import-linter run normally |
+| WebKit = Safari-like engine | WebKit on macOS = closest to real Safari |
 
 Always call tools through Python (`.\.venv\Scripts\python -m ruff ...`): see "Windows Smart App
 Control" below.

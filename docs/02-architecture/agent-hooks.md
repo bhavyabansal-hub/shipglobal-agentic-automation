@@ -77,7 +77,18 @@ StepPassed event, fingerprints captured, checkpoint updated
 ```
 
 Architecture test (Phase 1): every public method of `*_page.py` and `*_flow.py` has `@step` with a
-`result`; every flow has an `effect`.
+`result`; every flow step and every `skill=True` step has an `effect`.
+
+Built (core 0.5.0, `core/steps`): `@step` works on any class with `.page` (pages also give
+`.route`, so `needs` defaults to `on_page(route)`). `needs` / `result` may be a check or a function
+of the call (`lambda self, name: has_value(L.NAME, name)`). `needs` is polled for the action
+timeout, `result` for the navigation timeout (or the step's `timeout_s=`). Every skill step (a
+flow step, or a page step with `skill=True`) without `effect=` fails when its class is defined:
+an effect is never assumed `READ_ONLY`. A check that cannot tell (several matches, page
+changing, or the element a text / value / enabled check is about is missing) returns `unknown`
+and never counts as ok, also under `~` (`~has_text(BADGE, "Draft")` fails on an error page with
+no badge; `~visible(BADGE)` passes). Inside a test (`track_test`, wrapped by
+`tests/conftest.py`) a passed step writes a checkpoint.
 
 ## H2. Skill registry
 
@@ -96,6 +107,10 @@ Every `@step(skill=True)` on a flow is registered at import time:
 The agent turns skills into Claude tools. Guards use `effect`: recovery may use only
 `READ_ONLY` skills; data-changing skills need run-owned data; `IRREVERSIBLE` skills are never
 called by the agent on its own (explore mode only on data it created, with the owner's config).
+
+Built (core 0.5.0, `core/skills`): `skills` (`get`, `for_actor`, `read_only`); a flow class gives
+`panel`, `module`, `actor`; every input needs a type hint; `SkillSpec.inputs` is the JSON schema
+and `check_inputs()` validates the agent's arguments strictly (no extra keys, no type guessing).
 
 ## H3. The help desk: `Assist`
 
@@ -161,6 +176,7 @@ observer), the skill registry, run state. Never raw credentials.
 | `APP_BUG` | Raises `AppBehaviourError` with the evidence: the test **fails** as a real bug | — |
 | `GIVE_UP` | Raises the original error | — |
 | Agent raises / times out | Logs it, raises the **original** error | — |
+| Agent raises `SafetyViolationError`, or the page left staging | Raises it **unchanged**: the run stops (exit 3) | — |
 
 Rules that make the agent safe by construction:
 1. The agent never says "passed". Only the core's own checks can pass a step.
@@ -168,6 +184,15 @@ Rules that make the agent safe by construction:
    `SKIP_STEP`. A failing result is never "healed".
 3. Every help-desk call and answer is an event (`TroubleRaised`, `TroubleResolved`) and goes into
    the report.
+4. Safety stops are never turned into a healable error: after every answer the observer checks the
+   page is still on staging, and the retry only catches healable (`InfraError`) errors.
+
+Built (core 0.5.0, `core/assist`): `ask()` is called by verified actions (locator not found / not
+unique, blocked, action not verified) and by `@step` (precondition / result not met); the session
+layer reports SESSION_EXPIRED later. Evidence = screenshot in `artifacts/<run>/troubles/` + a
+redacted observation. Per test: `track_test(test_id)`; budget `MAX_TROUBLES_PER_TEST = 3`.
+Accepted heals emit `StepHealed` (with the element key) and are kept on the test for the
+`healed` status.
 
 ## H4. Observer
 
@@ -185,25 +210,42 @@ Per actor context, the core keeps a small ring buffer and can take a snapshot:
 Redaction before anything leaves the core: password inputs, `Authorization`/cookie headers, tokens,
 values of keys listed in `.env`. Screenshots are files in `artifacts/`, referenced, not embedded.
 
+Built (core 0.4.0, `core/observe`): `Observer(context, actor, ...)` listens to the whole context
+(every tab); `observe(page) -> Observation` (url, title, aria, visible_text, console_errors,
+failed_requests as `METHOD host/path status`, dialogs, open_pages, recent events). `redact()`
+removes values of secret `.env` keys (passwords, tokens, account names) and secret URL parameters.
+Native dialogs are answered by the observer: the one planned with `expect_dialog(accept=...)`,
+otherwise dismissed. The route field (H7) is added with page signatures in chunk 5.
+
 ## H5. Fingerprint capture
 
 Every successful locate records an `ElementFingerprint`: element key, role, accessible name,
 label, text, tag, stable attributes (id, name, type, `aria-*`, stable classes), section (scope),
 nearby text, bounding box, route. Sent to a **sink**:
 
-- default sink: `artifacts/<run-id>/fingerprints.jsonl` (always on, cheap);
+- default sink: `artifacts/<run-id>/fingerprints-<worker>.jsonl` (always on, cheap; once per element
+  and page per run; texts redacted);
 - the agent adds its own sink when it is plugged in, so memory learns from every green run.
 
 Element key = the qualified name of the locator constant, so it is stable and unique:
 `<panel>.<module>.<page>.<CONSTANT>`.
+
+Built (core 0.5.0, `core/locators`): `set_fingerprint_sink(sink)` plugs in one extra sink; a
+failing sink is logged and ignored. Element keys come from `name_fingerprints(globals())` at the
+end of each `*_locators.py`.
 
 ## H6. Events
 
 `RunStarted`, `TestStarted`, `StepStarted`, `StepPassed`, `StepFailed`, `LocatorFallback`
 (drift), `ActionUnverified`, `PopupAppeared`, `TroubleRaised`, `TroubleResolved`, `HealRejected`,
 `StepHealed`, `HumanAsked`, `HumanAnswered`, `SafetyViolation`, `TestFinished`, `RunFinished`.
-Each carries run id, test id, step, actor, time. Subscribers: reporters, TCMS live publisher,
+Each carries run id, test id, step, actor, time (UTC). Subscribers: reporters, TCMS live publisher,
 agent coordinator. A subscriber error never breaks a run.
+
+Built (core 0.3.0, `core/events`): frozen dataclass events with `to_dict()` (JSON-ready);
+`bus().subscribe(handler, *types)` returns an unsubscribe function; `bus().publish(event)` delivers
+in subscribe order, in the same process; a failing handler is logged and counted
+(`bus().errors`), never raised.
 
 ## H7. Page signatures
 
@@ -211,11 +253,29 @@ Each route in `domain/routes` has: name, panel, module, URL pattern, **ready che
 **signature** (2–5 element keys that identify the page). The state detector matches the current
 page against signatures; types (`Route`, `PageSignature`) live in `core.base`.
 
+Built (core 0.5.0, `core/base`): `Route(name, panel, module, path, ready=, signature=)`,
+`register_route()`, `match_route(url)` (fixed text beats a parameter). A route matches the path
+after the panel's own base path (from `ADMIN_URL` / `VENDOR_URL`). The observer fills
+`Observation.route` from the registered routes.
+
 ## H8. Run state and checkpoints
 
 `core.state` records everything the run created (type, id, name, owner actor) and, per test, the
 last passed step and the data it uses. Used for ownership guards and for resume after a human
 `stop` (`03-agent/human-channel.md` §7).
+
+Built (core 0.3.0, `core/state`):
+- `run_id()`: created once in the MAIN process (`YYYYMMDD-HHMMSS-xxxx`, `pytest_configure` in
+  `tests/conftest.py`, later the orchestrator) and exported as `SG_RUN_ID`, so every worker shares
+  it; a worker without it is refused; any run id is checked (letters, digits, `-`, 6-64).
+- `unique_name(prefix)`: `auto-<prefix>-<run id>-<worker>-<process token>-<n>`, unique across runs,
+  workers, processes and `--resume` restarts.
+- `run_state().record_created(kind, id, ...)`, `is_owned(kind, id)`, `assert_owned(kind, id)`
+  (`SafetyViolationError` if this run did not create it), `checkpoint(test, step, data, stopped=)`,
+  `last_checkpoint(test)`; `load_run(run_id)` merges all workers for `--resume`.
+- Files: `state/run-<id>/<worker>-<process token>.json`, one per process (no locks, nothing
+  overwritten), written atomically, with a short retry when Windows briefly locks a file;
+  checkpoint data must be plain JSON (never secrets).
 
 ## H9. Errors by meaning
 

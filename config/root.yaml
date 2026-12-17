@@ -12,6 +12,19 @@ defaults:
     navigation: 30000
     toast: 8000
     dialog: 10000
+  # browser sessions (docs/02-architecture/actors-and-sessions.md)
+  session:
+    chromium_channel: chrome   # use installed Google Chrome; falls back to Playwright's Chromium if missing
+    auth_max_age_h: 8          # saved logins older than this are not reused
+    lease_wait_s: 120          # how long a test waits for a free vendor account
+    observer_events: 200       # recent browser events kept per actor (for the agent and reports)
+  # read-only DB engine (docs/02-architecture/db-access.md)
+  db:
+    pool_size: 2           # connections per worker
+    connect_timeout_s: 10
+    query_timeout_s: 15    # every query is stopped after this
+    max_rows: 500          # highest LIMIT a query may use
+    idle_s: 300            # idle connections older than this are checked before reuse
 
 environments:
   staging:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import importlib
 import pkgutil
+import re
 import tomllib
 from pathlib import Path
 
@@ -162,3 +163,160 @@ def test_every_module_doc_has_business_rules() -> None:
         assert "## 2. Business rules" in doc.read_text(encoding="utf-8"), (
             f"{doc.name}: no Business rules section"
         )
+
+
+# --- DB: static SQL in table models only (db-access.md layers 4 and 5) ------------------------------
+DB_CALLS = {"fetch_one", "fetch_all", "fetch_value"}
+MODELS = SRC / "domain" / "db" / "models"
+
+
+def test_sql_is_static_and_only_in_table_models() -> None:
+    """No f-strings / + / .format / % building SQL in models; fetch_* only from table models."""
+    problems = []
+    for path in sorted(SRC.rglob("*.py")):
+        if path.is_relative_to(SRC / "core"):
+            continue
+        in_models = path.is_relative_to(MODELS)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        where = path.relative_to(ROOT)
+        for node in ast.walk(tree):
+            is_call = isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            if is_call and node.func.attr in DB_CALLS:  # type: ignore[union-attr]
+                if not in_models:
+                    problems.append(f"{where}:{node.lineno}: DB queries belong in domain/db/models")
+                elif node.args and not isinstance(node.args[0], ast.Attribute | ast.Name):
+                    problems.append(f"{where}:{node.lineno}: SQL must be a class constant, not built here")
+            if in_models:
+                if isinstance(node, ast.JoinedStr):
+                    problems.append(f"{where}:{node.lineno}: no f-strings in table models")
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add | ast.Mod):
+                    sides = (node.left, node.right)
+                    if any(isinstance(s, ast.Constant) and isinstance(s.value, str) for s in sides):
+                        problems.append(f"{where}:{node.lineno}: no string building in table models")
+                if is_call and node.func.attr == "format":  # type: ignore[union-attr]
+                    problems.append(f"{where}:{node.lineno}: no .format() in table models")
+    assert not problems, "Unsafe SQL handling:\n" + "\n".join(problems)
+
+
+# --- DB: one model per table, queries only on its own table (owner rule, D-52) -----------------------
+_FROM = re.compile(r"\bFROM\s+`?(\w+)`?", re.IGNORECASE)
+
+
+def _model_files() -> list[Path]:
+    return [p for p in sorted(MODELS.rglob("*.py")) if p.name != "__init__.py"]
+
+
+def test_one_model_file_per_table_with_queries_on_that_table_only() -> None:
+    """domain/db/models/<table>_model.py (flat): TABLE = "<table>", one DbModel class, and every
+    query reads FROM that table first (joins only from its own table)."""
+    problems, seen = [], {}
+    for path in _model_files():
+        where = path.relative_to(ROOT)
+        if path.parent != MODELS:
+            problems.append(f"{where}: put table models directly in domain/db/models (no subfolders)")
+        if not path.stem.endswith("_model"):
+            problems.append(f"{where}: name it <table>_model.py")
+            continue
+        table = path.stem.removesuffix("_model")
+        if table in seen:
+            problems.append(f"{where}: table '{table}' already has a model in {seen[table]}")
+        seen[table] = where
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        models = [
+            n
+            for n in tree.body
+            if isinstance(n, ast.ClassDef)
+            and any(isinstance(b, ast.Name) and b.id == "DbModel" for b in n.bases)
+        ]
+        if len(models) != 1:
+            problems.append(f"{where}: exactly one DbModel class per file (found {len(models)})")
+            continue
+        consts = {
+            t.id: n.value.value
+            for n in models[0].body
+            if isinstance(n, ast.Assign)
+            and isinstance(n.value, ast.Constant)
+            and isinstance(n.value.value, str)
+            for t in n.targets
+            if isinstance(t, ast.Name)
+        }
+        if consts.get("TABLE") != table:
+            problems.append(f'{where}: {models[0].name} needs TABLE = "{table}"')
+        for name, sql in consts.items():
+            if name == "TABLE" or not sql.lstrip().upper().startswith(("SELECT", "WITH")):
+                continue
+            first = _FROM.search(sql)
+            if not first or first.group(1) != table:
+                problems.append(f"{where}: {name} must read FROM {table} (found {first and first.group(1)})")
+    assert not problems, "Table model rules broken:\n" + "\n".join(problems)
+
+
+# --- locators and steps (locators.md section 1, agent-hooks.md H1) -----------------------------
+
+_BUILDERS = {"Fingerprint", "Scope"}
+
+
+def _calls(tree: ast.AST) -> set[str]:
+    return {
+        node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+    }
+
+
+def _outside_core() -> list[Path]:
+    return [p for p in SRC.rglob("*.py") if "core" not in p.relative_to(SRC).parts[:1]]
+
+
+def test_locators_live_only_in_locator_files_and_are_named() -> None:
+    problems = []
+    for path in _outside_core():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        builds = _calls(tree) & _BUILDERS
+        name = path.relative_to(ROOT).as_posix()
+        if builds and not path.name.endswith("_locators.py"):
+            problems.append(f"{name}: builds {sorted(builds)} outside a *_locators.py file")
+        if path.name.endswith("_locators.py") and "name_fingerprints" not in _calls(tree):
+            problems.append(f"{name}: must end with name_fingerprints(globals())")
+    assert not problems, "\n".join(problems)
+
+
+def _step_decorator(fn: ast.FunctionDef) -> ast.Call | None:
+    for deco in fn.decorator_list:
+        if isinstance(deco, ast.Call) and getattr(deco.func, "id", getattr(deco.func, "attr", "")) == "step":
+            return deco
+    return None
+
+
+def _has_keyword(call: ast.Call, name: str) -> bool:
+    return any(k.arg == name for k in call.keywords)
+
+
+def _keyword_is_true(call: ast.Call, name: str) -> bool:
+    return any(
+        k.arg == name and isinstance(k.value, ast.Constant) and k.value.value is True for k in call.keywords
+    )
+
+
+def test_every_page_and_flow_action_is_a_step() -> None:
+    problems = []
+    for path in SRC.joinpath("ui").rglob("*.py"):
+        kind = (
+            "flow" if path.name.endswith("_flow.py") else "page" if path.name.endswith("_page.py") else None
+        )
+        if kind is None:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+            for fn in (n for n in cls.body if isinstance(n, ast.FunctionDef)):
+                if fn.name.startswith("_") or any(
+                    getattr(d, "id", "") == "property" for d in fn.decorator_list
+                ):
+                    continue
+                where = f"{path.relative_to(ROOT).as_posix()}::{cls.name}.{fn.name}"
+                deco = _step_decorator(fn)
+                if deco is None:
+                    problems.append(f"{where}: public {kind} method without @step(does=, result=)")
+                elif (kind == "flow" or _keyword_is_true(deco, "skill")) and not _has_keyword(deco, "effect"):
+                    problems.append(f"{where}: skill step without effect= (flows and skill=True steps)")
+    assert not problems, "\n".join(problems)
