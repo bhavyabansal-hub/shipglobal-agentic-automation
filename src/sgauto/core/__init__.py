@@ -4,6 +4,7 @@ else in core is internal.
 Other layers import `from sgauto.core import ...`, never deep paths.
 """
 
+from sgauto.core import widgets
 from sgauto.core.actions import ui_signals, verified
 from sgauto.core.actors import BaseActor
 from sgauto.core.assist import (
@@ -30,7 +31,7 @@ from sgauto.core.browser import (
     SessionManager,
     sessions,
 )
-from sgauto.core.config import Settings, init_settings, load_suite, reset_settings, settings
+from sgauto.core.config import RESERVED_MARKERS, Settings, init_settings, load_suite, reset_settings, settings
 from sgauto.core.constants import (
     Browser,
     BrowserMode,
@@ -49,11 +50,13 @@ from sgauto.core.errors import (
     BlockedError,
     ConfigError,
     DbError,
+    HttpError,
     InfraError,
     LocatorNotFoundError,
     NotUniqueError,
     PreconditionError,
     ResultNotMetError,
+    RowNotFoundError,
     SafetyViolationError,
     SessionExpiredError,
     SgautoError,
@@ -83,6 +86,7 @@ from sgauto.core.events import (
     bus,
 )
 from sgauto.core.guards import assert_allowed_host, assert_safe_link, assert_safe_select
+from sgauto.core.http import BearerAuth, HttpClient, HttpExchange, HttpResponse
 from sgauto.core.locators import (
     ElementFingerprint,
     Fingerprint,
@@ -93,7 +97,8 @@ from sgauto.core.locators import (
     set_fingerprint_sink,
     smart_locator,
 )
-from sgauto.core.observe import BrowserEvent, Observation, Observer, observer_for, redact
+from sgauto.core.observe import BrowserEvent, Observation, Observer, add_secret, observer_for, redact
+from sgauto.core.reporting import RunReport, TestOutcome, bug_report, classify, outcome
 from sgauto.core.skills import SkillSpec, skills
 from sgauto.core.state import (
     Checkpoint,
@@ -116,6 +121,7 @@ from sgauto.core.steps import (
     dialog_closed,
     dialog_open,
     enabled,
+    has_attribute,
     has_text,
     has_value,
     hidden,
@@ -125,11 +131,13 @@ from sgauto.core.steps import (
     url_matches,
     visible,
 )
+from sgauto.core.visual import VisualResult, compare_screenshot
 from sgauto.core.wait import next_cron_slot, poll_until, wait_for_cron
 
-__version__ = "0.5.3"
+__version__ = "0.6.18"
 
 __all__ = [
+    "RESERVED_MARKERS",
     "Account",
     "AccountPool",
     "ActionNotVerifiedError",
@@ -141,6 +149,7 @@ __all__ = [
     "BaseActor",
     "BaseComponent",
     "BasePage",
+    "BearerAuth",
     "BlockedError",
     "Browser",
     "BrowserEvent",
@@ -164,6 +173,10 @@ __all__ = [
     "ExitCode",
     "Fingerprint",
     "HealRejected",
+    "HttpClient",
+    "HttpError",
+    "HttpExchange",
+    "HttpResponse",
     "HumanAnswered",
     "HumanAsked",
     "InfraError",
@@ -186,7 +199,9 @@ __all__ = [
     "ResultStatus",
     "Route",
     "Row",
+    "RowNotFoundError",
     "RunFinished",
+    "RunReport",
     "RunSnapshot",
     "RunStarted",
     "RunState",
@@ -206,24 +221,31 @@ __all__ = [
     "StepStarted",
     "StrategyKind",
     "TestFinished",
+    "TestOutcome",
     "TestStarted",
     "Trouble",
     "TroubleKind",
     "TroubleRaised",
     "TroubleResolved",
+    "VisualResult",
     "WaitTimeoutError",
+    "add_secret",
     "artifacts_dir",
     "assert_allowed_host",
     "assert_safe_link",
     "assert_safe_select",
+    "bug_report",
     "bus",
     "checkpoint",
+    "classify",
     "close_database",
+    "compare_screenshot",
     "count_is",
     "database",
     "dialog_closed",
     "dialog_open",
     "enabled",
+    "has_attribute",
     "has_text",
     "has_value",
     "hidden",
@@ -236,6 +258,7 @@ __all__ = [
     "next_cron_slot",
     "observer_for",
     "on_page",
+    "outcome",
     "poll_until",
     "redact",
     "register_route",
@@ -258,5 +281,6 @@ __all__ = [
     "verified",
     "visible",
     "wait_for_cron",
+    "widgets",
     "worker_id",
 ]

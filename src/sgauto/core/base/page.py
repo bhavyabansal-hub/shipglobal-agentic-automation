@@ -21,6 +21,7 @@ from playwright.sync_api import Page
 from sgauto.core.actions import verified
 from sgauto.core.actors import BaseActor
 from sgauto.core.base.route import Route
+from sgauto.core.config.loader import settings
 from sgauto.core.errors import ConfigError
 from sgauto.core.locators import Fingerprint, Scope, find, locate
 from sgauto.core.steps.checks import Check, on_page
@@ -75,9 +76,17 @@ class BasePage(_Actions):
         return self.actor.name
 
     def open(self, **params: Any) -> Self:
-        """Go to this page (host-guarded) and wait for its ready check."""
-        ready = self.route.ready
-        self.actor.goto(self.route.url(**params), ready=(lambda p: ready.evaluate(p).ok) if ready else None)
+        """Go to this page (host-guarded) and prove it is there: the URL is this route on its own
+        panel, and the ready check holds (also without one: a redirect to /login is not this page).
+        An actor only opens pages of its own panel (the path is joined to the actor's panel URL)."""
+        actor_cfg = settings().actors.actors.get(self.actor.name)
+        if actor_cfg is not None and actor_cfg.panel != self.route.panel:
+            raise ConfigError(
+                f"{type(self).__name__} is a '{self.route.panel}' panel page; actor "
+                f"'{self.actor.name}' is logged in to the '{actor_cfg.panel}' panel"
+            )
+        here = on_page(self.route)  # URL on the route's panel (a panel typo: ConfigError) + ready
+        self.actor.goto(self.route.url(**params), ready=lambda p: here.evaluate(p).ok)
         return self
 
     def is_ready(self) -> bool:

@@ -17,6 +17,7 @@ dependencies = [
     "pyyaml==6.0.4",
     "python-dotenv==1.2.4",
     "pymysql==1.2.4",
+    "pillow==13.0.0",
 ]
 
 [project.optional-dependencies]
@@ -51,8 +52,7 @@ markers = [
     # type and panel
     "ui: UI test (Playwright)",
     "api: API test (reserved for later)",
-    "admin: admin panel only",
-    "vendor: vendor panel only",
+    # panels (admin, vendor, ...): registered from config/root.yaml by tests/conftest.py (D-54)
     "combined: several actors / panels in one test",
     # modules (new-module adds its marker here)
     "services: services module",
@@ -79,6 +79,8 @@ ignore = ["PLR0913"]
 "time.sleep".msg = "No fixed sleeps. Use sgauto.core.wait.poll_until() or a real UI signal."
 "os.getenv".msg = "Read settings through sgauto.core.config (only core/config/env.py reads the environment)."
 "os.environ".msg = "Read settings through sgauto.core.config (only core/config/env.py reads the environment)."
+"playwright.sync_api.expect".msg = "Use sgauto checks (has_text, visible ...) and verified actions: expect() failures look like app bugs."
+"playwright.async_api.expect".msg = "Use sgauto checks (has_text, visible ...) and verified actions: expect() failures look like app bugs."
 
 [tool.ruff.lint.per-file-ignores]
 "src/sgauto/core/config/env.py" = ["TID251"]
@@ -127,12 +129,16 @@ source_modules = [
     "sgauto.integrations", "sgauto.orchestrator", "sgauto.agent", "sgauto.runner",
 ]
 forbidden_modules = ["pymysql"]
+# every layer uses sgauto.core, which talks to MySQL inside: only that path is allowed
+ignore_imports = ["sgauto.core.** -> pymysql"]
 
 [[tool.importlinter.contracts]]
 name = "Domain, generators and API never touch the browser"
 type = "forbidden"
 source_modules = ["sgauto.domain", "sgauto.generators", "sgauto.api"]
 forbidden_modules = ["playwright"]
+# these layers may use sgauto.core, which drives the browser inside: only that path is allowed
+ignore_imports = ["sgauto.core.** -> playwright"]
 
 [[tool.importlinter.contracts]]
 name = "Only the agent talks to Claude"

@@ -28,8 +28,11 @@ defaults:
 
 environments:
   staging:
-    admin_url_env: ADMIN_URL
-    vendor_url_env: VENDOR_URL
+    # panels of the product: name -> env var holding its base URL (D-54). Actors, modules and
+    # routes name a panel from this list; a new panel is added here, never in code.
+    panels:
+      admin: ADMIN_URL
+      vendor: VENDOR_URL
     allowed_hosts_env: ALLOWED_HOSTS
     db_name: qa_1
     read_only_db: true

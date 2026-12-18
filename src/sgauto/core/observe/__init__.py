@@ -7,9 +7,18 @@ from sgauto.core.observe.observer import (
     BrowserEvent,
     Observation,
     Observer,
+    add_secret,
     observer_for,
     redact,
     set_route_namer,
 )
 
-__all__ = ["BrowserEvent", "Observation", "Observer", "observer_for", "redact", "set_route_namer"]
+__all__ = [
+    "BrowserEvent",
+    "Observation",
+    "Observer",
+    "add_secret",
+    "observer_for",
+    "redact",
+    "set_route_namer",
+]

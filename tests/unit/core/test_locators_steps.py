@@ -4,6 +4,7 @@ small HTML pages (no staging needed). Timeouts are cut short so failure cases st
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from datetime import date
 from pathlib import Path
@@ -16,6 +17,8 @@ from playwright.sync_api import Error as PlaywrightError
 from sgauto.core import (
     BaseComponent,
     BasePage,
+    Check,
+    CheckResult,
     Effect,
     Fingerprint,
     Level,
@@ -61,6 +64,7 @@ from sgauto.core.errors import (
     ResultNotMetError,
     SafetyViolationError,
     StepSkippedByHuman,
+    WaitTimeoutError,
 )
 from sgauto.core.events import (
     HealRejected,
@@ -524,8 +528,10 @@ def test_on_page_uses_the_route_and_its_ready_check(page: Page) -> None:
     show(page, "<p>loading</p>")
     result = on_page(DEMO).evaluate(page)
     assert not result.ok and "not ready" in result.observed
+    assert not result.unknown  # ready=visible(SAVE): "not there" is a clear answer for visible()
     show(page, FORM, "/admin/orders")
-    assert not on_page(DEMO).evaluate(page).ok
+    elsewhere = on_page(DEMO).evaluate(page)
+    assert not elsewhere.ok and not elsewhere.unknown  # another URL: surely not this page
     show(page, FORM)
     assert on_page(DEMO).evaluate(page).ok
 
@@ -636,7 +642,9 @@ def test_a_route_never_matches_the_other_panel_or_another_host(ui: Path) -> None
     orders = Route("admin.demo.orders", "admin", "demo", "/orders")
     assert orders.matches("http://127.0.0.1:9/admin/orders")
     assert not orders.matches("http://localhost:9/admin/orders")  # same path, other host
-    assert not Route("x.demo.orders", "x", "demo", "/orders").matches("http://127.0.0.1:9/admin/orders")
+    assert not Route("vendor.demo.orders", "vendor", "demo", "/orders").matches(
+        "http://127.0.0.1:9/admin/orders"
+    )
 
 
 # --- review fixes, round 2 (core 0.5.2) ---------------------------------------------------------
@@ -745,3 +753,477 @@ def test_a_click_that_happened_is_never_retried_blindly(page: Page, events: list
     with pytest.raises(ActionNotVerifiedError):  # no expect=: a second click cannot be proven safe
         verified.click(page, Fingerprint(role=("button", "Submit")))
     assert "could act twice" in of(events, HealRejected)[0].reason
+
+
+def test_a_route_on_an_unknown_panel_fails_loudly(ui: Path) -> None:
+    """A typo in a route's panel would make on_page() never true and ~on_page() always pass."""
+    typo = Route("admin.demo.typo", "admn", "demo", "/services")
+    with pytest.raises(ConfigError, match="admn"):
+        typo.matches("http://127.0.0.1/admin/services")
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_text_check_is_refused_it_would_match_anything(blank: str) -> None:
+    """'' is in every text, toast and URL: such a check could never fail."""
+    with pytest.raises(ConfigError, match="empty"):
+        has_text(SAVE, blank)
+    with pytest.raises(ConfigError, match="empty"):
+        toast_shown(blank)
+    with pytest.raises(ConfigError, match="empty"):
+        url_matches(blank)
+
+
+def test_an_empty_element_or_field_is_still_a_real_check() -> None:
+    """Exact '' (element shows nothing) and value '' (field is empty) can fail: allowed."""
+    assert has_text(SAVE, "", exact=True).describe()
+    assert has_value(NAME, "").describe()
+
+
+class _NavigatingPage:
+    """A page whose toasts cannot be read right now (it is navigating)."""
+
+    def locator(self, _selector: str) -> _NavigatingPage:
+        return self
+
+    def filter(self, **_kw: object) -> _NavigatingPage:
+        return self
+
+    def evaluate_all(self, *_a: object) -> list[str]:
+        raise PlaywrightError("Execution context was destroyed")
+
+
+def test_no_toast_is_never_a_guess_while_the_page_navigates() -> None:
+    page: Any = _NavigatingPage()
+    seen = toast_shown("Error").evaluate(page)
+    assert not seen.ok and seen.unknown
+    assert not (~toast_shown("Error")).evaluate(page).ok
+
+
+class BadgeGonePage(DemoPage):
+    @step(does="Save, proven on a badge that is gone", result=has_text(Fingerprint(css="#badge"), "saved"))
+    def save_badge(self) -> None:
+        self.click(SAVE)
+
+
+def test_a_result_that_cannot_be_judged_is_a_broken_step_not_the_app(page: Page, events: list[Any]) -> None:
+    """The result's element is missing (locator broken after a UI change): nobody looked at the
+    app, so it is never 'result not met' (a failed test, or a green known bug)."""
+    show(page, FORM)
+    with pytest.raises(ActionNotVerifiedError, match="could not be checked") as broke:
+        BadgeGonePage(FakeActor(page)).save_badge()  # type: ignore[arg-type]
+    assert not isinstance(broke.value, ResultNotMetError)
+    assert of(events, StepFailed)[0].error_code == "SG103"
+
+
+def test_a_route_typo_never_stops_failure_evidence(
+    shared_browser: Browser, ui: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """observe() promises never to raise: a route with an unknown panel (a typo that match_route
+    reports as ConfigError) must not replace the test's real error or blind the agent."""
+    from sgauto.core.base import route as route_module  # noqa: PLC0415
+
+    typo = Route("admin.demo.typo", "admn", "demo", "/typo")
+    monkeypatch.setitem(route_module._routes, typo.name, typo)
+    with pytest.raises(ConfigError, match="admn"):
+        match_route("http://127.0.0.1/x")  # the typo is still reported where routes are used
+    context = shared_browser.new_context()
+    try:
+        watcher = Observer(context, "admin", keep=5, allowed_hosts=("127.0.0.1",))
+        page = context.new_page()
+        page.set_content("<h1>Failed page</h1>")
+        seen = watcher.observe(page)
+        assert seen.route is None
+        assert "Failed page" in seen.aria
+    finally:
+        context.close()
+
+
+# an old "Saved" toast is still on screen; the save button only shows "clicked" (a DOM change)
+STALE_TOAST = """<div role=status>Saved</div><button id=save
+  onclick="document.getElementById('n').textContent = 'clicked'">Save</button><p id=n></p>"""
+NEW_TOAST = """<div role=status>Saved</div><button id=save onclick="const t = document.createElement('div');
+  t.setAttribute('role', 'alert'); t.textContent = 'Saved'; document.body.append(t)">Save</button>"""
+REUSED_TOAST = """<div role=status id=s>Saving failed</div><button id=save
+  onclick="document.getElementById('s').textContent = 'Saved'">Save</button>"""
+
+
+class ToastPage(DemoPage):
+    @step(does="Save and see the toast", result=toast_shown("Saved"), timeout_s=2)
+    def save_toast(self) -> None:
+        self.click(SAVE)
+
+
+def test_an_old_toast_never_proves_a_new_step(page: Page) -> None:
+    show(page, STALE_TOAST)
+    with pytest.raises(ResultNotMetError):
+        ToastPage(FakeActor(page)).save_toast()  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("html", [NEW_TOAST, REUSED_TOAST], ids=["new-toast", "reused-box-new-text"])
+def test_a_new_toast_proves_the_step(page: Page, html: str) -> None:
+    show(page, html)
+    ToastPage(FakeActor(page)).save_toast()  # type: ignore[arg-type]
+
+
+def test_an_old_toast_never_proves_a_click_even_when_the_page_changes(page: Page) -> None:
+    """The click changed the page (any change counted), but the only 'Saved' is the old one."""
+    show(page, STALE_TOAST)
+    with pytest.raises(ActionNotVerifiedError):
+        verified.click(page, SAVE, expect=toast_shown("Saved"))
+    show(page, NEW_TOAST)
+    verified.click(page, SAVE, expect=toast_shown("Saved"))
+
+
+def test_a_toast_check_used_alone_sees_every_toast(page: Page) -> None:
+    show(page, STALE_TOAST)
+    assert toast_shown("Saved").evaluate(page).ok  # no "before" look: nothing is old
+
+
+OLD_ERROR = """<div role=alert>Error: try again</div><button id=save
+  onclick="document.getElementById('n').textContent = 'clicked'">Save</button><p id=n></p>"""
+
+
+CLICKED = Fingerprint(css="#n")
+
+
+class CombinedToastPage(DemoPage):
+    @step(does="Save (and)", result=toast_shown("Saved") & visible(SAVE), timeout_s=2)
+    def save_and(self) -> None:
+        self.click(SAVE)
+
+    @step(does="Save (or)", result=toast_shown("Saved") | toast_shown("Done"), timeout_s=2)
+    def save_or(self) -> None:
+        self.click(SAVE)
+
+    @step(does="Save (no new error)", result=~toast_shown("Error") & has_text(CLICKED, "clicked"))
+    def save_no_new_error(self) -> None:
+        self.click(SAVE)
+
+
+def test_combined_checks_also_ignore_old_toasts(page: Page) -> None:
+    """before_action() reaches the toast inside &, | and ~."""
+    for method in ("save_and", "save_or"):
+        show(page, STALE_TOAST)
+        with pytest.raises(ResultNotMetError):
+            getattr(CombinedToastPage(FakeActor(page)), method)()  # type: ignore[arg-type]
+    show(page, OLD_ERROR)  # only an error from BEFORE the save is on screen: no new error
+    CombinedToastPage(FakeActor(page)).save_no_new_error()  # type: ignore[arg-type]
+
+
+# a toast container whose old "Saved" toast stays while the click adds an error toast to it
+CONTAINER = """<div class="Toastify__toast-container">
+  <div class="Toastify__toast" role=alert>Saved</div></div>
+<button id=save onclick="const t = document.createElement('div'); t.className = 'Toastify__toast';
+  t.setAttribute('role', 'alert'); t.textContent = 'Error: X';
+  document.querySelector('.Toastify__toast-container').append(t)">Save</button>"""
+# the old toast's own text ticks (a countdown): still the old "Saved"
+COUNTDOWN = """<div role=status id=s>Saved (3s)</div><button id=save
+  onclick="document.getElementById('s').textContent = 'Saved (2s)'">Save</button>"""
+# an old error in the container, the click adds a real "Saved"
+CONTAINER_NEW = CONTAINER.replace(">Saved</div></div>", ">Error: X</div></div>").replace(
+    "t.textContent = 'Error: X'", "t.textContent = 'Saved'"
+)
+
+
+@pytest.mark.parametrize("html", [CONTAINER, COUNTDOWN], ids=["container", "countdown"])
+def test_an_old_toast_inside_a_changing_box_never_proves_anything(page: Page, html: str) -> None:
+    show(page, html)
+    with pytest.raises(ResultNotMetError):
+        ToastPage(FakeActor(page)).save_toast()  # type: ignore[arg-type]
+    show(page, html)
+    with pytest.raises(ActionNotVerifiedError):
+        verified.click(page, SAVE, expect=toast_shown("Saved"))
+
+
+def test_a_new_toast_in_an_old_container_proves_the_step(page: Page) -> None:
+    show(page, CONTAINER_NEW)
+    ToastPage(FakeActor(page)).save_toast()  # type: ignore[arg-type]
+
+
+# the click re-mounts the layout: the SAME old "Saved" toast is drawn again as a new node
+REMOUNT = """<div id=layout><div role=status>Saved</div></div><button id=save
+  onclick="layout.innerHTML = '<div role=status>Saved</div>'">Save</button>"""
+
+
+def test_an_old_toast_drawn_again_is_still_old(page: Page) -> None:
+    """Old "Saved" gone, a "Saved" node drawn: a re-mount or a new toast replacing the old one
+    (one-at-a-time toast libraries) look alike. Never a pass, never a sure app bug: broken."""
+    show(page, REMOUNT)
+    with pytest.raises(ActionNotVerifiedError):
+        ToastPage(FakeActor(page)).save_toast()  # type: ignore[arg-type]
+    show(page, REMOUNT)
+    with pytest.raises(ActionNotVerifiedError):
+        verified.click(page, SAVE, expect=toast_shown("Saved"))
+
+
+def test_captured_fingerprints_never_carry_a_secret_in_section_or_key(page: Page) -> None:
+    """find_row returns a row scope with the row's text (an account name, say): it reaches the
+    fingerprints file through `section` and the element key."""
+    got: list[ElementFingerprint] = []
+    set_fingerprint_sink(got.append)
+    page.set_content("""<table><tr><td>Owner Sup3r-Secret-Pw</td>
+        <td><button>Edit</button></td></tr></table>""")
+    edit = Fingerprint(
+        scope=Scope(role="row", has_text="Sup3r-Secret-Pw"),
+        role=("button", "Edit"),
+        key="admin.demo.list.EDIT[Sup3r-Secret-Pw]",
+    )
+    locate(page, edit)
+    assert got and "Sup3r-Secret-Pw" not in json.dumps(got[0].__dict__)
+    lines = (artifacts_dir() / "fingerprints-main.jsonl").read_text(encoding="utf-8")
+    assert "Sup3r-Secret-Pw" not in lines
+
+
+class NavActor:
+    """An actor whose navigation lands on `lands_on` (a redirect, say), whatever was asked."""
+
+    def __init__(self, page: Page, name: str = "admin", lands_on: str | None = None):
+        self.page, self.name, self.lands_on = page, name, lands_on
+
+    def goto(self, path: str, *, ready: Callable[[Page], bool] | None = None) -> None:
+        self.page.goto(f"http://127.0.0.1:9/admin{self.lands_on or path}")
+        if ready is not None:
+            poll_until(lambda: ready(self.page), timeout_s=2, message="ready")
+
+
+class VendorOrders(BasePage):
+    route = Route("vendor.demo.orders", "vendor", "demo", "/orders")  # no ready check
+
+
+class TypoPanel(BasePage):
+    route = Route("admin.demo.typo_panel", "admn", "demo", "/typo")
+
+
+class AdminOrders(BasePage):
+    route = Route("admin.demo.orders", "admin", "demo", "/orders")  # no ready check
+
+
+def test_a_page_opens_only_on_its_own_panel_and_proves_where_it_landed(page: Page) -> None:
+    page.route("**/*", lambda r: r.fulfill(body="<h1>page</h1>", content_type="text/html"))
+    with pytest.raises(ConfigError, match="panel"):
+        VendorOrders(NavActor(page)).open()  # type: ignore[arg-type]  # admin actor, vendor page
+    with pytest.raises(ConfigError, match="admn"):
+        TypoPanel(NavActor(page)).open()  # type: ignore[arg-type]
+    with pytest.raises(WaitTimeoutError):  # landed on /login: not this page, even without ready=
+        AdminOrders(NavActor(page, lands_on="/login")).open()  # type: ignore[arg-type]
+    AdminOrders(NavActor(page)).open()  # type: ignore[arg-type]
+
+
+def test_an_unrecorded_before_look_stops_before_the_action(page: Page) -> None:
+    """The look before the action failed (page navigating the whole time): old toasts could
+    never be told from new ones, so the action is not done at all (never "every toast is new",
+    never a click whose effect cannot be proven)."""
+    check = toast_shown("Saved")
+    with pytest.raises(WaitTimeoutError, match="toasts"):
+        check.before_action(_NavigatingPage())  # type: ignore[arg-type]
+    show(page, STALE_TOAST)
+    assert not check.evaluate(page).ok  # and never every toast afterwards
+
+
+class _NoBefore(Check):
+    def before_action(self, page: Page) -> None:
+        raise WaitTimeoutError("toasts before the action could not be read")
+
+    def evaluate(self, page: Page) -> CheckResult:
+        return CheckResult(True, "", "")
+
+    def describe(self) -> str:
+        return "saved"
+
+
+def test_a_click_whose_before_look_failed_is_never_sent(page: Page) -> None:
+    show(page, COUNTED_REMOUNT)
+    with pytest.raises(WaitTimeoutError):
+        verified.click(page, SAVE, expect=_NoBefore())
+    assert page.evaluate("window.clicks || 0") == 0
+
+
+class _Phased(Check):
+    """A sure 'no' (Draft) until `sure_s`, then unsure (page changing) until `unsure_s` (None:
+    for ever), then a sure 'no' again. Seconds count from the first look."""
+
+    def __init__(self, sure_s: float, unsure_s: float | None) -> None:
+        self.sure_s, self.unsure_s, self.start = sure_s, unsure_s, 0.0
+
+    def evaluate(self, page: Page) -> CheckResult:
+        now = time.monotonic()
+        self.start = self.start or now
+        age = now - self.start
+        if age < self.sure_s or (self.unsure_s is not None and age >= self.unsure_s):
+            return CheckResult(False, "status Draft", "status Live")
+        return CheckResult(False, "page changing", "status Live", unknown=True)
+
+    def describe(self) -> str:
+        return "status is Live"
+
+
+def _make_live(page: Page, result: Check) -> None:
+    class Late(DemoPage):
+        @step(does="Make live", result=result, timeout_s=1.5)
+        def make_live(self) -> None:
+            self.click(SAVE)
+
+    show(page, FORM)
+    Late(FakeActor(page)).make_live()  # type: ignore[arg-type]
+
+
+def test_a_sure_failure_is_not_turned_broken_by_a_short_re_render_at_the_deadline(page: Page) -> None:
+    with pytest.raises(ResultNotMetError, match="Draft"):
+        _make_live(page, _Phased(sure_s=0.6, unsure_s=2.0))  # unsure across the deadline, then sure
+
+
+def test_an_early_answer_never_judges_a_page_that_kept_changing(page: Page) -> None:
+    """'Draft' seen before the save finished, then the page never settled: never judged."""
+    with pytest.raises(ActionNotVerifiedError):
+        _make_live(page, _Phased(sure_s=0.3, unsure_s=None))
+
+
+def test_a_panel_url_with_its_default_port_matches_the_browser_url(
+    repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    init_settings(
+        env_file(
+            "ADMIN_URL=https://admin.stg.example.com:443/admin\nVENDOR_URL=http://vendor.stg.example.com:80/\n"
+            "ALLOWED_HOSTS=admin.stg.example.com,vendor.stg.example.com\n"
+        ),
+        root_dir=repo_copy,
+    )
+    admin = Route("admin.demo.port_orders", "admin", "demo", "/orders")
+    vendor = Route("vendor.demo.port_orders", "vendor", "demo", "/orders")
+    assert admin.matches("https://admin.stg.example.com/admin/orders")
+    assert vendor.matches("http://vendor.stg.example.com/orders")
+    assert not admin.matches("https://admin.stg.example.com:8443/admin/orders")  # another port
+    # http in .env, the server moves to https (HSTS / 301): still the same page
+    assert vendor.matches("https://vendor.stg.example.com/orders")
+    assert not vendor.matches("https://vendor.stg.example.com:8080/orders")
+
+
+def test_an_agent_candidate_keeps_a_literal_text_literal() -> None:
+    """A tab named 'Notes {internal}': the healed fingerprint must not read {internal} as a slot."""
+    fp = Fingerprint(role=("tab", "Notes {internal}"), literal=True, key="admin.demo.TAB")
+    healed = fp.only(LocatorSpec("role", "tab", "Notes {internal}"))
+    assert healed.literal and not healed.unfilled()
+
+
+HEADING = Fingerprint(css="h1", key="admin.demo.HEADING")
+READY_TEXT = Route("admin.demo.ready_text", "admin", "demo", "/", ready=has_text(HEADING, "Orders"))
+
+
+def test_on_page_keeps_the_ready_checks_own_certainty(page: Page) -> None:
+    """The right URL: a ready element that cannot be judged (missing for a text check) is
+    unknown (broken), a sure mismatch (an error heading) is a sure "no" (the app is wrong)."""
+    show(page, "<p>no heading at all</p>")
+    missing = on_page(READY_TEXT).evaluate(page)
+    assert not missing.ok and missing.unknown
+    show(page, "<h1>Something went wrong</h1>")
+    wrong = on_page(READY_TEXT).evaluate(page)
+    assert not wrong.ok and not wrong.unknown
+    show(page, "<h1>Orders</h1>")
+    assert on_page(READY_TEXT).evaluate(page).ok
+
+
+def test_the_shared_locator_cache_never_writes_a_secret(page: Page) -> None:
+    """A css fallback filled with a test account wins: the cache file must not hold the account."""
+    from sgauto.core.observe import add_secret  # noqa: PLC0415
+
+    account = "vendor.cache@acme-test.com"
+    assert add_secret(account)
+    link = Fingerprint(
+        role=("link", "{email}"), css="a[href*='{email}']", key="admin.demo.users.ROW_LINK"
+    ).with_params(email=account)
+    page.set_content(f"<a href='/users/{account}'>Open</a>")  # role name differs: css wins
+    assert locate(page, link).spec.kind == "css"
+    cache = artifacts_dir() / "locator_cache.jsonl"
+    assert not cache.exists() or account not in cache.read_text(encoding="utf-8")
+    assert locate(page, link).spec.kind == "css"  # still remembered in memory for this worker
+
+
+COUNTED_REMOUNT = """<div id=layout><div role=status>Saved</div></div><button id=save
+  onclick="window.clicks = (window.clicks || 0) + 1; layout.innerHTML = '<div role=status>Saved</div>'"
+  >Save</button>"""
+
+
+def test_a_click_that_cannot_be_judged_is_never_sent_twice(page: Page) -> None:
+    """The old "Saved" was replaced by a "Saved" (re-mount or a real new toast: cannot tell).
+    The click DID happen: an agent's retry must not save a second time."""
+    show(page, COUNTED_REMOUNT)
+    set_assist(Agent(Resolution(ResolutionKind.RECOVERED_RETRY, level=Level.L2)))
+    with pytest.raises(ActionNotVerifiedError):
+        verified.click(page, SAVE, expect=toast_shown("Saved"))
+    assert page.evaluate("window.clicks") == 1
+
+
+def test_a_result_that_cannot_be_checked_is_never_called_an_app_bug(page: Page) -> None:
+    agent = Agent(Resolution(ResolutionKind.APP_BUG, level=Level.L2))
+    set_assist(agent)
+    with pytest.raises(ActionNotVerifiedError):
+        _make_live(page, _Phased(sure_s=0.0, unsure_s=None))
+    assert agent.troubles == []  # not even asked: APP_BUG is no answer to "could not check"
+
+
+def test_a_shared_toast_check_forgets_each_action_once_it_is_judged(page: Page) -> None:
+    """SAVED = toast_shown(...) at module level serves many steps: one action's memory (old
+    toasts, a failed look) must not change what a later `needs=SAVED` sees."""
+    shared = toast_shown("Saved")
+    show(page, STALE_TOAST)
+    with pytest.raises(ActionNotVerifiedError):
+        verified.click(page, SAVE, expect=shared)  # the old toast proves nothing for the click
+    assert shared.evaluate(page).ok  # later, as a plain "is a Saved toast on screen?": yes
+    with pytest.raises(WaitTimeoutError):
+        shared.before_action(_NavigatingPage())  # type: ignore[arg-type]
+    shared.after_action(page)
+    assert shared.evaluate(page).ok
+
+
+class _Recording(Check):
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def before_action(self, page: Page) -> None:
+        self.calls.append("before")
+        raise WaitTimeoutError("page never settled")
+
+    def after_action(self, page: Page) -> None:
+        self.calls.append("after")
+
+    def evaluate(self, page: Page) -> CheckResult:
+        return CheckResult(True, "", "")
+
+    def describe(self) -> str:
+        return "recorded"
+
+
+def test_every_step_and_click_ends_its_checks_action_even_when_it_fails(page: Page) -> None:
+    for run in ("step", "click"):
+        check = _Recording()
+        with pytest.raises(WaitTimeoutError):
+            if run == "step":
+                _make_live(page, check)
+            else:
+                verified.click(page, SAVE, expect=check)
+        assert check.calls == ["before", "after"], run
+    combined = _Recording()
+    (~combined & visible(SAVE)).after_action(page)
+    assert combined.calls == ["after"]  # &, | and ~ pass it on
+
+
+def test_a_shared_toast_check_used_inside_its_own_step_keeps_the_outer_memory(page: Page) -> None:
+    """result=SAVED on a step that also clicks with expect=SAVED: the inner click ending must not
+    wipe the step's own "before" (or the old toast would prove the step)."""
+    shared = toast_shown("Saved")
+    show(page, STALE_TOAST)
+    shared.before_action(page)  # the step starts: the old "Saved" is remembered as old
+    shared.before_action(page)  # an inner click with expect=SAVED
+    shared.after_action(page)  # the inner click is judged
+    assert not shared.evaluate(page).ok  # for the step, the old toast is still old
+    shared.after_action(page)  # the step is judged
+    assert shared.evaluate(page).ok  # a plain look afterwards: a Saved toast is on screen
+
+
+def test_a_click_retried_by_the_agent_ends_every_look_it_started(page: Page) -> None:
+    shared = toast_shown("Saved")
+    show(page, FORM)  # Save shows no toast at all: a sure "no", so the agent may retry once
+    set_assist(Agent(Resolution(ResolutionKind.RECOVERED_RETRY, level=Level.L2)))
+    with pytest.raises(ActionNotVerifiedError):
+        verified.click(page, SAVE, expect=shared)
+    assert not shared.stack  # type: ignore[attr-defined]  # nothing left to confuse a later step

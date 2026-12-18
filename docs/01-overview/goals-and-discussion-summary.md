@@ -7,7 +7,7 @@
 An **AI-driven, self-healing UI automation system for ShipGlobal staging**:
 
 1. **UI first:** admin panel + vendor panel, combined in one test when needed (admin, approver,
-   vendor each in their own browser session). Services is the first module.
+   vendor each in their own browser session). Authentication is the first module (D-55), then Services.
 2. **The agent is the main goal.** It runs on top of our scripts, heals broken locators, recovers
    when the page is not where it expects, asks the tester when stuck and continues, finds new test
    conditions, and never hides a real bug. Tests still run without it.

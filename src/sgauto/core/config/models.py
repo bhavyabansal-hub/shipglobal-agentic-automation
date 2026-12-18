@@ -4,6 +4,7 @@ so a typo in config fails at start-up instead of being silently ignored.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -63,9 +64,21 @@ class Defaults(Strict):
     session: SessionLimits
 
 
+PANEL_NAME = r"^[a-z][a-z0-9_]*$"
+# Marker names a panel or module may never take: the framework's own markers (pyproject.toml) and
+# pytest's built-in ones (a module named `skip` would silently skip all its tests).
+RESERVED_MARKERS = frozenset(
+    {
+        "smoke", "sanity", "regression", "ui", "api", "combined", "slow", "visual", "known_bug",
+        "destructive_staging", "tcms",
+        "skip", "skipif", "xfail", "parametrize", "usefixtures", "filterwarnings",
+    }
+)  # fmt: skip
+
+
 class Environment(Strict):
-    admin_url_env: str
-    vendor_url_env: str
+    # panel name -> env var with its base URL (D-54), e.g. {"admin": "ADMIN_URL"}
+    panels: dict[str, str] = Field(min_length=1)
     allowed_hosts_env: str
     db_name: str
     read_only_db: Literal[True]  # the product DB is always read-only
@@ -79,6 +92,14 @@ class RootConfig(Strict):
     def _default_environment_exists(self) -> RootConfig:
         if self.defaults.environment not in self.environments:
             raise ValueError(f"defaults.environment '{self.defaults.environment}' is not defined")
+        for name, environment in self.environments.items():
+            bad = [p for p in environment.panels if not re.fullmatch(PANEL_NAME, p)]
+            if bad:
+                raise ValueError(f"environment '{name}': panel names must be lower_snake_case, got {bad}")
+            if taken := sorted(set(environment.panels) & RESERVED_MARKERS):
+                raise ValueError(
+                    f"environment '{name}': panels {taken} are taken by a marker of the framework"
+                )
         return self
 
 

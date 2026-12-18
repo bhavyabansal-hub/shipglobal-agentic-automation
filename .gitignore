@@ -34,3 +34,30 @@ src/sgauto/agent/audit/
 .idea/
 .DS_Store
 Thumbs.db
+
+# logs, temp and backup files
+*.log
+*.tmp
+*.bak
+*.swp
+~$*
+
+# images, videos, traces, archives: never committed, except the reviewed
+# visual baselines (D-40: made in Docker, reviewed, committed on purpose)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+!test_data/baselines/**/*.png
+*.webm
+*.mp4
+*.har
+*.zip
+playwright-report/
+htmlcov/
+.hypothesis/
+
+# local tool settings (personal, may hold paths or tokens)
+.claude/settings.local.json

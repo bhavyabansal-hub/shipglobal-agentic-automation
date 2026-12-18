@@ -61,6 +61,12 @@ agent: false
 Screenshot baselines live in `test_data/baselines/<browser>/` and are created and updated **only in
 Docker (Linux)**, because fonts render differently on Windows. Dynamic areas (dates, counters) are
 masked. Comparison: `core.visual` (Pillow pixel diff with a threshold).
+`compare_screenshot(page, name, mask=[css...], threshold=0.001, pixel_tolerance=24)`.
+Visual checks run (compare and make baselines) in Docker (Linux) only: on a laptop they are a
+ConfigError (broken), never "app wrong" from font rendering. A missing baseline is a ConfigError
+everywhere, never made by itself; baselines are made only in a Docker run with
+`SG_UPDATE_BASELINES=true`, reviewed and committed.
+Differences save `<name>-actual.png` and `<name>-diff.png` (changes in red) in `artifacts/<run>/visual/`.
 
 ## 6. Retries
 

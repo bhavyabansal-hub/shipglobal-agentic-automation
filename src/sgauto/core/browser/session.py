@@ -125,6 +125,35 @@ class SessionManager:
             log.warning("installed %s not found; using Playwright's own Chromium", channel)
             return engine.launch(**self._launch_kwargs())
 
+    def check_browser(self) -> str:
+        """Preflight / doctor: start the configured browser once (headless, or connect in attach
+        mode), say which one ran, and close it. Raises playwright Error when none can start."""
+        with sync_playwright() as pw:
+            if self.s.browser_mode is BrowserMode.ATTACH:
+                if self.s.cdp_url is None:
+                    raise ConfigError("BROWSER_MODE=attach needs CDP_URL (e.g. http://127.0.0.1:9222)")
+                # never .close() it: on a CDP connection that may close the person's contexts.
+                # Leaving sync_playwright() drops the connection; their Chrome stays as it was.
+                version = pw.chromium.connect_over_cdp(self.s.cdp_url).version
+                return f"attached Chrome {version}"
+            engine, channel = self._engine(pw)
+            try:
+                browser = engine.launch(channel=channel, headless=True)
+                what = f"{self.s.browser.value} ({channel or 'bundled'})"
+            except Error:
+                # persistent mode launches the channel itself, with no fallback: say so here too
+                if (
+                    channel is None
+                    or self.s.browser is Browser.MSEDGE
+                    or self.s.browser_mode is BrowserMode.PERSISTENT
+                ):
+                    raise
+                browser = engine.launch(headless=True)
+                what = f"{self.s.browser.value} (Playwright's own; installed {channel} not found)"
+            version = browser.version
+            browser.close()
+            return f"{what} {version}"
+
     # --- accounts -------------------------------------------------------------------------
     def _account(self, actor: str) -> tuple[Account, Callable[[], None]]:
         cfg = self.s.actors.actors.get(actor)
@@ -218,9 +247,7 @@ class SessionManager:
         cfg = self.s.actors.actors.get(actor)
         if cfg is None:
             raise ConfigError(f"unknown actor '{actor}' (see config/actors.yaml)")
-        base_url = self.s.admin_url if cfg.panel == "admin" else self.s.vendor_url
-        if base_url is None:
-            raise ConfigError(f"no URL for the {cfg.panel} panel (set it in .env)")
+        base_url = self.s.panel_url(cfg.panel)  # ConfigError when its URL is not set
         account, release = self._account(actor)
         context: BrowserContext | None = None
         profile: Path | None = None

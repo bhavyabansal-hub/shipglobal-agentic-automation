@@ -115,11 +115,11 @@ def _perform(page: Page, fp: Fingerprint, act: Act, *, what: str, visible: bool 
         isinstance(original, ActionNotVerifiedError)
         and answer.kind is ResolutionKind.RECOVERED_RETRY
         and probes
-        and isinstance(probes[0], _Reacted)
+        and (isinstance(probes[0], _Reacted) or getattr(probes[0], "unknown", False))
     ):
-        # The click DID happen; with no specific effect to look for, a second click could submit
-        # twice. Refuse: the caller should pass expect= (or the agent a better candidate).
-        rejected(f"{answer.kind}: the click happened; retrying it without expect= could act twice")
+        # The click DID happen; with no specific effect to look for (or one that cannot be judged:
+        # an old toast replaced by a look-alike), a second click could submit twice. Refuse.
+        rejected(f"{answer.kind}: the click happened and its effect cannot be told; a retry could act twice")
         raise original
     target = fp
     if answer.kind is ResolutionKind.USE_CANDIDATE and answer.candidate is not None:
@@ -185,6 +185,19 @@ class _Reacted:
         return changes == -1 or (changes > 0 and not self.noisy)
 
 
+class _Expected:
+    """'Does `expect` hold?' (and, when it held already before the click, did the page react).
+    Remembers whether its last look could not tell (`unknown`)."""
+
+    def __init__(self, page: Page, expect: Check, reacted: _Reacted | None = None):
+        self.page, self.expect, self.reacted, self.unknown = page, expect, reacted, False
+
+    def __call__(self) -> bool:
+        seen = self.expect.evaluate(self.page)
+        self.unknown = seen.unknown
+        return seen.ok and (self.reacted is None or self.reacted())
+
+
 # --- public actions ----------------------------------------------------------------------------
 
 
@@ -194,18 +207,25 @@ def click(page: Page, fp: Fingerprint, *, expect: Check | None = None, **params:
     `expect` must be false before the click to prove anything (e.g. the "Saved" toast of the last
     save is still on screen): if it already holds, the click must ALSO make the page react."""
     fp = fp.with_params(**params)
+    started = [0]  # before_action calls (a retry acts again): each one is ended below
 
     def act(loc: Locator) -> tuple[Probe, Callable[[], None]]:
+        if expect is not None:
+            started[0] += 1
+            expect.before_action(page)  # an old toast on screen never proves this click
         if expect is None:
             probe: Probe = _Reacted(page)
         elif expect.evaluate(page).ok:  # already true: cannot prove this click alone
-            reacted = _Reacted(page)
-            probe = lambda: expect.evaluate(page).ok and reacted()  # noqa: E731
+            probe = _Expected(page, expect, _Reacted(page))
         else:
-            probe = lambda: expect.evaluate(page).ok  # noqa: E731
+            probe = _Expected(page, expect)
         return probe, lambda: loc.click(timeout=_timeout_s() * 1000)
 
-    _perform(page, fp, act, what=f"click ({expect.describe()})" if expect else "click (page reacts)")
+    try:
+        _perform(page, fp, act, what=f"click ({expect.describe()})" if expect else "click (page reacts)")
+    finally:
+        for _ in range(started[0]):
+            expect.after_action(page)  # type: ignore[union-attr]  # judged: a shared check starts clean
 
 
 def fill(page: Page, fp: Fingerprint, value: str, *, expect_value: str | None = None, **params: Any) -> None:
@@ -223,17 +243,18 @@ def fill(page: Page, fp: Fingerprint, value: str, *, expect_value: str | None = 
     _perform(page, fp, act, what="fill (value read back)")
 
 
-def select(page: Page, fp: Fingerprint, option: str, **params: Any) -> None:
-    """Choose an option of a native <select> by its visible label."""
+def select(page: Page, fp: Fingerprint, option: str, *, visible: bool = True, **params: Any) -> None:
+    """Choose an option of a native <select> by its visible label. `visible=False` for a native
+    select hidden behind a custom-styled box (widgets.hidden_select)."""
     fp = fp.with_params(**params)
 
     def act(loc: Locator) -> tuple[Probe, Callable[[], None]]:
         return (
             lambda: option in loc.evaluate("el => Array.from(el.selectedOptions).map(o => o.label.trim())"),
-            lambda: _ignore(loc.select_option(label=option, timeout=_timeout_s() * 1000)),
+            lambda: _ignore(loc.select_option(label=option, force=not visible, timeout=_timeout_s() * 1000)),
         )
 
-    _perform(page, fp, act, what=f"select '{option}'")
+    _perform(page, fp, act, what=f"select '{option}'", visible=visible)
 
 
 def check(page: Page, fp: Fingerprint, checked: bool = True, **params: Any) -> None:

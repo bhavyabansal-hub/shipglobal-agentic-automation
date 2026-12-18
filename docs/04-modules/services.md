@@ -3,7 +3,7 @@
 > Status: **Waiting for service information from the owner** · Owners: TBD · Panels: admin + vendor
 > · Depends on: none (so far)
 
-First module of the UI automation. Purpose (from `01-overview/vision.md`): test new services
+Planned after Authentication (D-55). Purpose (from `01-overview/vision.md`): test new services
 end to end across admin and vendor panels before they go live, in several browsers, with DB checks.
 
 Sections below will be filled once the owner explains how services work.

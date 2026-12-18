@@ -63,7 +63,13 @@ def _scope(root: Page | Locator, scope: Scope) -> Locator:
         loc = base.get_by_role(role, name=scope.name, exact=True) if scope.name else base.get_by_role(role)
     else:
         loc = base.locator(scope.css or "")
-    if scope.has_text:
+    if scope.has_text and scope.exact_text:
+        page = base if isinstance(base, Page) else base.page
+        # a no-break space is a space (as in Python's split() and Playwright's text match)
+        nbsp = "normalize-space(translate(., '\u00a0', ' '))"
+        own_text = page.locator(f"xpath=.//*[text()[{nbsp}={_xpath_literal(scope.has_text)}]]")
+        loc = loc.filter(has=page.get_by_text(scope.has_text, exact=True).or_(own_text))
+    elif scope.has_text:
         loc = loc.filter(has_text=scope.has_text)
     loc = loc.filter(visible=True)
     n = loc.count()
@@ -234,13 +240,14 @@ def _report_drift(page: Page, key: str, found: Located) -> None:
     if marker in _drift_seen:
         return
     _drift_seen.add(marker)
-    bus().publish(LocatorFallback(run_id=run_id(), element=key, strategy=found.spec.describe()))
+    element, used = redact(key), redact(found.spec.describe())
+    bus().publish(LocatorFallback(run_id=run_id(), element=element, strategy=used))
     append_jsonl(
         "locator_drift",
         {
-            "element": key,
-            "expected": found.fingerprint.specs()[0].describe(),
-            "used": found.spec.describe(),
+            "element": element,
+            "expected": redact(found.fingerprint.specs()[0].describe()),
+            "used": used,
             "page": urlsplit(redact(page.url)).path,
         },
     )
@@ -292,6 +299,8 @@ class _StrategyCache:
                 return  # the normal case: nothing to remember
             self._known[fp.key] = spec
         row = {"key": fp.key, "kind": str(spec.kind), "value": spec.value, "name": spec.name}
+        if any(isinstance(v, str) and redact(v) != v for v in row.values()):
+            return  # filled with a secret (a test account): kept in memory only, never in the file
         with self._file().open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
 
@@ -388,15 +397,15 @@ def capture(page: Page, found: Located) -> ElementFingerprint | None:
         return None  # element went away right after the match: nothing to record
     text = {k: redact(str(raw.get(k, ""))) for k in ("name", "label", "text", "near_text")}
     attributes = {k: redact(v) for k, v in dict(raw.get("attributes", {})).items()}
-    element = ElementFingerprint(
-        key=key,
-        strategy=found.spec.describe(),
+    element = ElementFingerprint(  # every text redacted: a scope / key may hold a row's text
+        key=redact(key),
+        strategy=redact(found.spec.describe()),
         page=redact(path),
-        section=found.fingerprint.scope.describe() if found.fingerprint.scope else "",
+        section=redact(found.fingerprint.scope.describe()) if found.fingerprint.scope else "",
         tag=str(raw.get("tag", "")),
         role=str(raw.get("role", "")),
         attributes=attributes,
-        classes=list(raw.get("classes", [])),
+        classes=[redact(str(c)) for c in raw.get("classes", [])],
         box=list(raw.get("box", [])),
         **text,
     )
@@ -415,3 +424,14 @@ def reset_locator_memory() -> None:
     _cache.reset()
     _drift_seen.clear()
     _captured.clear()
+
+
+def _xpath_literal(text: str) -> str:
+    """`text` (spaces normalised) as an XPath string literal, whatever quotes it holds."""
+    text = " ".join(text.split())
+    if "'" not in text:
+        return f"'{text}'"
+    if '"' not in text:
+        return f'"{text}"'
+    parts = text.split("'")
+    return "concat(" + ', "\'", '.join(f"'{part}'" for part in parts) + ")"

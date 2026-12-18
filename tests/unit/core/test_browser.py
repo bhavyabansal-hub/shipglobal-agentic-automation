@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from playwright.sync_api import Browser as PwBrowser
@@ -18,6 +19,7 @@ from playwright.sync_api import Error, Page
 
 from sgauto.core.actors import BaseActor
 from sgauto.core.browser import Account, AccountPool, SessionManager, accounts_for
+from sgauto.core.browser import session as session_module
 from sgauto.core.config.loader import init_settings
 from sgauto.core.errors import ConfigError, PreconditionError, SafetyViolationError, SessionExpiredError
 from sgauto.core.events import SafetyViolation, bus
@@ -355,3 +357,59 @@ def test_persistent_mode_gives_each_open_session_its_own_profile(
     worker.start()
     worker.join(timeout=120)
     assert len(result) == 3 and result[0] != result[1] and result[2] is True
+
+
+def test_doctor_in_attach_mode_never_closes_the_persons_chrome(
+    repo_copy: Path, env_file: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed: list[str] = []
+
+    class FakeChrome:
+        version = "158.0"
+
+        def close(self) -> None:
+            closed.append("chrome")
+
+    class FakePw:
+        chromium = SimpleNamespace(connect_over_cdp=lambda _url: FakeChrome())
+
+        def __enter__(self) -> FakePw:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    monkeypatch.setattr(session_module, "sync_playwright", FakePw)
+    init_settings(
+        env_file("ALLOWED_HOSTS=127.0.0.1\nBROWSER_MODE=attach\nCDP_URL=http://127.0.0.1:9222\n"),
+        root_dir=repo_copy,
+    )
+    assert "158.0" in SessionManager().check_browser()
+    assert closed == []  # Browser.close() on a CDP connection may close the person's contexts
+
+
+def test_doctor_in_persistent_mode_never_falls_back_to_another_browser(
+    monkeypatch: pytest.MonkeyPatch, repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    """The run launches the installed channel with no fallback: doctor must not say OK on one."""
+
+    def launch(channel: str | None = None, **_: object) -> object:
+        if channel:
+            raise Error(f"chromium distribution '{channel}' is not found")
+        return SimpleNamespace(version="bundled", close=lambda: None)
+
+    class FakePw:
+        chromium = SimpleNamespace(launch=launch)
+
+        def __enter__(self) -> FakePw:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    monkeypatch.setattr(session_module, "sync_playwright", FakePw)
+    init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\nBROWSER_MODE=persistent\n"), root_dir=repo_copy)
+    with pytest.raises(Error, match="not found"):
+        SessionManager().check_browser()
+    init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\n"), root_dir=repo_copy)
+    assert "Playwright's own" in SessionManager().check_browser()  # normal mode: the run falls back too

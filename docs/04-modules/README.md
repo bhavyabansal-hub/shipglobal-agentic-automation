@@ -3,7 +3,7 @@
 > Status: Draft
 
 A **module** is one business area tested end to end across the admin and vendor panels (first:
-**services**). Every module follows the same layout and rules.
+**authentication**, D-55). Every module follows the same layout and rules.
 
 ## 1. Where a module lives (same name in every layer)
 
@@ -24,8 +24,13 @@ Background: `knowledge/bible/<m>.md`, the module's part of the product bible (D-
 first to write `docs/04-modules/<m>.md`; the business rules proposed from it count only once a
 person approves them.
 
-`python -m sgauto new-module <m>` (Phase 1) creates all of these from `templates/module/` and
-creates the module's file `config/modules/<m>.yaml` (everything about the module, D-50).
+`python -m sgauto new-module <m> [--panels admin,vendor] [--dry-run]` creates all of these (one
+`__init__.py` with a docstring per package, `domain/routes/<m>.py`, `domain/messages/<m>.py`,
+test packages under `tests/ui/<panel>/<m>/` and `tests/ui/workflows/<m>/`), the doc from
+`_template.md`, the module file with `enabled: false` and `scripts: none`, and its pytest marker.
+It refuses reserved names, Python keywords and standard-module names, unknown panels and any
+file of the module that already exists, and writes nothing then; if a write fails half-way it
+removes what it made. The module file `config/modules/<m>.yaml` holds everything about the module (D-50).
 
 ## 2. Rules
 
@@ -40,6 +45,7 @@ creates the module's file `config/modules/<m>.yaml` (everything about the module
 
 | Module | Status | Doc | Owners |
 |---|---|---|---|
+| authentication | First module (D-55): created with `new-module` once its bible part (`knowledge/bible/authentication.md`) is in | — | TBD |
 | services | Waiting for service info | `services.md` | TBD |
 | vendor modules (orders, manifest, KYC, wallet …) | To be rebuilt from the old vendor repo's knowledge after Phase 2 | — | TBD |
 | marketing | Parked (background in `01-overview/project-context.md`) | — | — |

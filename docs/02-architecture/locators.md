@@ -57,9 +57,21 @@ order of attempts.
 
 ## 4. Tricky widgets
 
-Use core widget helpers, never hand-written clicks: date picker, searchable dropdown, hidden
-select, dialog, carousel, tabs, data table with paging, toast. The dialog helper can forbid Escape
-for dialogs listed in a module's known bugs.
+Use core widget helpers (`from sgauto.core import widgets`), never hand-written clicks:
+`searchable_dropdown` (types all but the last letter, so only a real pick shows the full option),
+`hidden_select`, `set_date` (types and reads back; date or text inputs only, a `date` not a `datetime`; other
+date/time inputs and read-only calendar fields need a module helper), `open_tab` (proves `aria-selected`), `close_dialog`, `press_escape` (`allowed=False` for
+dialogs listed in a module's known bugs), `find_row` (a cell must equal the text exactly, or its own text beside a
+badge; `next_page=` is required (the next button, or `None` for a one-page table, said on
+purpose); `loaded=` is required: the module's own proof that the table finished loading, false
+while ANY page of it loads, page 2 included (e.g. `hidden(L.LOADER)`; a "Showing 1-10 of 57"
+text stays on screen while page 2 loads, so it is no proof; to be checked on real staging). A row on screen is
+found at once; "not on this page" is decided only once `loaded=` holds, never from timing.
+`RowNotFoundError` (a verdict on the app, like a failed result) only when proven: never for a missing or
+unloaded table, a table with no row elements at all, a grid that draws fewer rows than its `aria-rowcount` over all pages, two Next
+buttons or pages left after `max_pages`; several matching rows are an error, never a guess), `show_slide` (carousel: only its own slides count). A toast is proven with
+`verified.click(..., expect=toast_shown(msg.SAVED))`: only a toast new since the click counts. Each one
+is built from verified actions, so it proves its effect and its problems go to the help desk.
 
 ## 5. Health
 

@@ -38,7 +38,8 @@ def test_real_config_loads_with_an_empty_env(repo_copy: Path, env_file: Callable
 def test_env_values_are_parsed(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
     s = init_settings(env_file(FULL_ENV), root_dir=repo_copy)
     assert s.allowed_hosts == ("admin.stg.example.com", "vendor.stg.example.com")
-    assert s.admin_url == "https://admin.stg.example.com"
+    assert s.panel_url("admin") == "https://admin.stg.example.com"
+    assert s.panels == ("admin", "vendor")
     assert s.browser is Browser.FIREFOX
     assert s.headless is False
     assert s.db is not None
@@ -168,4 +169,133 @@ def test_templates_are_not_loaded(repo_copy: Path, env_file: Callable[[str], Pat
 def test_module_name_must_match_file_name(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
     _write_module(repo_copy, "kyc", module="wallet")
     with pytest.raises(ConfigError, match="must match the file name"):
+        init_settings(env_file(""), root_dir=repo_copy)
+
+
+# --- panels come from config (D-54) ---------------------------------------------------------------
+
+
+def test_a_new_panel_is_added_in_config_only(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
+    root = repo_copy / "config" / "root.yaml"
+    root.write_text(
+        root.read_text(encoding="utf-8").replace(
+            "      vendor: VENDOR_URL\n", "      vendor: VENDOR_URL\n      warehouse: WAREHOUSE_URL\n"
+        ),
+        encoding="utf-8",
+    )
+    s = init_settings(env_file("WAREHOUSE_URL=https://wh.stg.example.com/\n"), root_dir=repo_copy)
+    assert s.panels == ("admin", "vendor", "warehouse")
+    assert s.panel_url("warehouse") == "https://wh.stg.example.com"
+
+
+def test_unknown_or_unset_panels_fail_clearly(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
+    s = init_settings(env_file("SG_ENV=staging\n"), root_dir=repo_copy)
+    with pytest.raises(ConfigError, match="unknown panel 'warehouse'"):
+        s.panel_url("warehouse")
+    with pytest.raises(ConfigError, match=r"set ADMIN_URL in \.env"):
+        s.panel_url("admin")
+
+
+def test_actors_and_modules_may_only_use_known_panels(
+    repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    actors = repo_copy / "config" / "actors.yaml"
+    original = actors.read_text(encoding="utf-8")
+    actors.write_text(original.replace("panel: vendor", "panel: vendr"), encoding="utf-8")
+    with pytest.raises(ConfigError, match="actor 'vendor' uses unknown panel 'vendr'"):
+        init_settings(env_file("SG_ENV=staging\n"), root_dir=repo_copy)
+    actors.write_text(original, encoding="utf-8")
+    module = repo_copy / "config" / "modules" / "services.yaml"
+    module.write_text(
+        module.read_text(encoding="utf-8").replace("panels: [admin, vendor]", "panels: [admin, shop]"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=r"module 'services' uses unknown panels \['shop'\]"):
+        init_settings(env_file("SG_ENV=staging\n"), root_dir=repo_copy)
+
+
+def test_panel_names_are_lower_snake_case(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
+    root = repo_copy / "config" / "root.yaml"
+    root.write_text(
+        root.read_text(encoding="utf-8").replace("      admin: ADMIN_URL", "      Admin: ADMIN_URL"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="lower_snake_case"):
+        init_settings(env_file("SG_ENV=staging\n"), root_dir=repo_copy)
+
+
+@pytest.mark.parametrize("panel", ["smoke", "skip", "xfail", "combined", "ui"])
+def test_a_panel_cannot_be_named_like_a_marker(
+    repo_copy: Path, env_file: Callable[[str], Path], panel: str
+) -> None:
+    root = repo_copy / "config" / "root.yaml"
+    root.write_text(
+        root.read_text(encoding="utf-8").replace(
+            "vendor: VENDOR_URL", f"vendor: VENDOR_URL\n      {panel}: X_URL"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="marker"):
+        init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\n"), root_dir=repo_copy)
+
+
+def test_a_panel_cannot_be_named_like_a_module(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
+    root = repo_copy / "config" / "root.yaml"
+    root.write_text(
+        root.read_text(encoding="utf-8").replace(
+            "vendor: VENDOR_URL", "vendor: VENDOR_URL\n      services: SERVICES_URL"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="module"):
+        init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\n"), root_dir=repo_copy)
+
+
+def test_keys_named_in_config_are_secret_whatever_their_name(
+    repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    """actors.yaml / agent.yaml may name any .env key for a login, password or DSN: its value is
+    redacted like any password, even without PASSWORD / USER in the key name."""
+    from sgauto.core.observe import redact  # noqa: PLC0415
+
+    actors = repo_copy / "config" / "actors.yaml"
+    actors.write_text(
+        actors.read_text(encoding="utf-8") + "  finance:\n    panel: admin\n    login_route: /login\n"
+        "    user_env: FINANCE_LOGIN\n    password_env: FINANCE_PASS\n"
+        "  agents:\n    panel: vendor\n    login_route: /auth/login\n"
+        "    pool_env: AGENT_ACCOUNTS\n    password_env: FINANCE_PASS\n",
+        encoding="utf-8",
+    )
+    agent = repo_copy / "config" / "agent.yaml"
+    agent.write_text(
+        agent.read_text(encoding="utf-8").replace("dsn_env: AGENT_MEMORY_DSN", "dsn_env: MEMORY_URL"),
+        encoding="utf-8",
+    )
+    init_settings(
+        env_file(
+            "FINANCE_LOGIN=fin.ops@acme-test.com\nFINANCE_PASS=Zq9-pw-77\n"
+            "AGENT_ACCOUNTS=agent.a@acme-test.com,agent.b@acme-test.com\n"
+            "MEMORY_URL=mysql://mem:Mpw-4411@db/agent_memory\nALLOWED_HOSTS=127.0.0.1\n"
+        ),
+        root_dir=repo_copy,
+    )
+    text = redact(
+        "login fin.ops@acme-test.com / Zq9-pw-77, agent.b@acme-test.com, mysql://mem:Mpw-4411@db/agent_memory"
+    )
+    for leaked in ("fin.ops", "Zq9-pw-77", "agent.b", "Mpw-4411"):
+        assert leaked not in text, leaked
+    assert "127.0.0.1" not in env.secret_values()  # ordinary keys stay readable
+
+
+@pytest.mark.parametrize("name", ["skip", "slow", "xfail"])
+def test_a_module_may_not_be_named_like_a_marker(
+    repo_copy: Path, env_file: Callable[[str], Path], name: str
+) -> None:
+    """A hand-made config/modules/skip.yaml would silently skip that module's tests."""
+    modules = repo_copy / "config" / "modules"
+    text = (modules / "services.yaml").read_text(encoding="utf-8")
+    (modules / f"{name}.yaml").write_text(
+        text.replace("module: services", f"module: {name}"), encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=name):
         init_settings(env_file(""), root_dir=repo_copy)

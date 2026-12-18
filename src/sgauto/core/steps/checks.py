@@ -7,14 +7,18 @@ building blocks with `&`, `|`, `~`, never add core code.
 from __future__ import annotations
 
 import re
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Protocol
 
 from playwright.sync_api import Error, Locator, Page
 
+from sgauto.core.config.loader import settings
+from sgauto.core.errors import ConfigError, WaitTimeoutError
 from sgauto.core.locators import UNKNOWN, Fingerprint, count, probe
 from sgauto.core.observe import redact
+from sgauto.core.wait import poll_until
 
 _MAX_SEEN = 120
 
@@ -36,6 +40,15 @@ class Check(ABC):
     @abstractmethod
     def describe(self) -> str: ...
 
+    def before_action(self, page: Page) -> None:  # noqa: B027 - optional hook, no-op by default
+        """Called just before the action this check must prove (step runner, verified.click).
+        Checks about EVENTS (a toast) remember what is already on screen, so only something new
+        counts; checks about state need nothing."""
+
+    def after_action(self, page: Page) -> None:  # noqa: B027 - optional hook, no-op by default
+        """Called once that action was judged (passed or not): forget what before_action
+        remembered, so a check shared by many steps (SAVED = toast_shown(...)) starts clean."""
+
     def __and__(self, other: Check) -> Check:
         return AllOf((self, other))
 
@@ -47,6 +60,16 @@ class Check(ABC):
 
     def __repr__(self) -> str:
         return f"<check {self.describe()}>"
+
+
+def _action_s() -> float:
+    return settings().root.defaults.timeouts_ms.action / 1000
+
+
+def _need_text(value: str, what: str) -> None:
+    """A blank text is in every text, toast and URL: a check with it could never fail."""
+    if not value.strip():
+        raise ConfigError(f"{what} is empty: the check would match anything")
 
 
 def _seen(text: str) -> str:
@@ -67,6 +90,14 @@ class AllOf(Check):
             p for c in parts for p in (c.parts if isinstance(c, AllOf) else (c,))
         )
 
+    def before_action(self, page: Page) -> None:
+        for part in self.parts:
+            part.before_action(page)
+
+    def after_action(self, page: Page) -> None:
+        for part in self.parts:
+            part.after_action(page)
+
     def evaluate(self, page: Page) -> CheckResult:
         for part in self.parts:
             result = part.evaluate(page)
@@ -83,6 +114,14 @@ class AnyOf(Check):
         self.parts: tuple[Check, ...] = tuple(
             p for c in parts for p in (c.parts if isinstance(c, AnyOf) else (c,))
         )
+
+    def before_action(self, page: Page) -> None:
+        for part in self.parts:
+            part.before_action(page)
+
+    def after_action(self, page: Page) -> None:
+        for part in self.parts:
+            part.after_action(page)
 
     def evaluate(self, page: Page) -> CheckResult:
         seen, unknown = [], False
@@ -101,6 +140,12 @@ class AnyOf(Check):
 class Not(Check):
     def __init__(self, inner: Check):
         self.inner = inner
+
+    def before_action(self, page: Page) -> None:
+        self.inner.before_action(page)
+
+    def after_action(self, page: Page) -> None:
+        self.inner.after_action(page)
 
     def evaluate(self, page: Page) -> CheckResult:
         result = self.inner.evaluate(page)
@@ -170,7 +215,10 @@ def enabled(fp: Fingerprint) -> Check:
 
 
 def has_text(fp: Fingerprint, text: str, *, exact: bool = False) -> Check:
-    """The element's text contains `text` (or equals it with exact=True); spaces normalised."""
+    """The element's text contains `text` (or equals it with exact=True); spaces normalised.
+    `exact=True` with "" checks that the element shows nothing; a blank "contains" is refused."""
+    if not exact:
+        _need_text(text, "has_text text")
     want = " ".join(text.split())
 
     class _HasText(_Element):
@@ -195,6 +243,19 @@ def has_value(fp: Fingerprint, value: str) -> Check:
     return _HasValue(fp, f"{_name(fp)} has value '{value}'")
 
 
+def has_attribute(fp: Fingerprint, name: str, value: str) -> Check:
+    """The element's attribute equals `value` (e.g. aria-selected="true" on the open tab)."""
+
+    class _HasAttribute(_Element):
+        has_condition = True
+
+        def check_element(self, locator: Locator) -> CheckResult:
+            got = locator.get_attribute(name, timeout=1000)
+            return CheckResult(got == value, _seen(f"{name}={got}"), self.describe())
+
+    return _HasAttribute(fp, f"{_name(fp)} has {name}='{value}'")
+
+
 def count_is(fp: Fingerprint, n: int) -> Check:
     class _Count(_Simple):
         def evaluate(self, page: Page) -> CheckResult:
@@ -207,6 +268,7 @@ def count_is(fp: Fingerprint, n: int) -> Check:
 
 def url_matches(pattern: str) -> Check:
     """A regex searched in the current URL."""
+    _need_text(pattern, "url_matches pattern")
     compiled = re.compile(pattern)
 
     class _Url(_Simple):
@@ -221,17 +283,107 @@ TOASTS = (
 )
 
 
+# Toasts on screen before an action, per check: element -> its text then (a WeakMap, so the page
+# is not changed and nothing leaks). Gone after a navigation: then every toast is new.
+_REMEMBER_TOASTS_JS = """(els, key) => {
+  const seen = new WeakMap();
+  for (const el of els) seen.set(el, el.innerText);
+  (window.__sgToastsBefore ||= {})[key] = {seen, old: els};
+}"""
+# Toasts that prove the action (all toasts when nothing was remembered):
+# - a box already shown counts only if its earlier text did NOT hold the wanted text (a container
+#   gaining another toast, or a countdown ticking, keeps its old "Saved" old);
+# - a new box counts only beyond the old wanted toasts that went away (a re-mounted layout draws
+#   the same old "Saved" again as a new node). Such a box (`cancelled`) may also be a real new
+#   toast replacing the old one (one-at-a-time toast libraries): then the check cannot tell.
+_NEW_TOASTS_JS = """(els, [key, want]) => {
+  const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+  const has = el => norm(el.innerText).includes(want);
+  const mem = key ? (window.__sgToastsBefore || {})[key] : undefined;
+  if (!mem) return {texts: els.filter(has).map(el => el.innerText), cancelled: 0};
+  const now = new Set(els);
+  const wasWanted = el => norm(mem.seen.get(el)).includes(want);
+  const changed = els.filter(el => mem.seen.has(el) && !wasWanted(el) && has(el));
+  const fresh = els.filter(el => !mem.seen.has(el) && has(el));
+  const gone = mem.old.filter(el => wasWanted(el) && !now.has(el)).length;
+  return {texts: [...changed, ...fresh.slice(gone)].map(el => el.innerText),
+          cancelled: Math.min(fresh.length, gone)};
+}"""
+
+
 def toast_shown(text: str) -> Check:
-    """A visible toast / alert / status message containing `text`."""
+    """A visible toast / alert / status message containing `text`.
+
+    As the proof of a step or click it must be NEW: toasts already on screen before the action
+    (the "Saved" of the last save) do not count: a box already shown counts only if its text
+    then did not hold `text` (a reused box going from "Saving failed" to "Saved"). A container
+    gaining another toast or a countdown ticking stays old, and so does the same old toast drawn
+    again as a new node (a re-mounted layout). A box showing the very same text again, or a new
+    toast appearing just as the old one leaves, counts as old: a false fail at worst, never a
+    false pass."""
+    _need_text(text, "toast_shown text")
+    want = " ".join(text.split())
 
     class _Toast(_Simple):
+        """Its memory is a stack, one entry per action under way: the same check can prove a
+        step (result=SAVED) and a click inside it (expect=SAVED); each ends only its own."""
+
+        def __init__(self, words: str):
+            super().__init__(words)
+            self.stack: list[tuple[str, bool]] = []  # (key, recorded), newest last
+
+        @property
+        def key(self) -> str | None:
+            return self.stack[-1][0] if self.stack else None
+
+        @property
+        def unrecorded(self) -> bool:  # the look before the action never worked
+            return bool(self.stack) and not self.stack[-1][1]
+
+        def before_action(self, page: Page) -> None:
+            key = uuid.uuid4().hex
+            self.stack.append((key, False))
+
+            def remember() -> bool:
+                page.locator(TOASTS).filter(visible=True).evaluate_all(_REMEMBER_TOASTS_JS, key)
+                return True
+
+            try:  # a page still settling after a redirect: look again for a moment
+                poll_until(
+                    remember,
+                    timeout_s=_action_s(),
+                    interval_s=0.1,
+                    message="toasts before",
+                    retry_on=(Error,),
+                )
+            except WaitTimeoutError as exc:  # stop BEFORE acting: its effect could never be proven
+                raise WaitTimeoutError(
+                    f"toasts before the action could not be read (page never settled): {self.describe()}"
+                ) from exc
+            self.stack[-1] = (key, True)
+
+        def after_action(self, page: Page) -> None:
+            if self.stack:
+                self.stack.pop()  # with none left, no memory: every toast on screen counts
+
         def evaluate(self, page: Page) -> CheckResult:
+            if self.unrecorded:
+                return CheckResult(
+                    False, "toasts before the action could not be read", self.describe(), unknown=True
+                )
             try:
-                shown = page.locator(TOASTS).filter(visible=True).all_inner_texts()
-            except Error:
-                shown = []
+                seen = (
+                    page.locator(TOASTS).filter(visible=True).evaluate_all(_NEW_TOASTS_JS, [self.key, want])
+                )
+                shown, cancelled = seen["texts"], seen["cancelled"]
+            except Error as exc:  # navigating / re-rendering: cannot tell, so `~` never passes
+                changed = f"page changing: {str(exc).splitlines()[0]}"
+                return CheckResult(False, changed, self.describe(), unknown=True)
             messages = [" ".join(t.split()) for t in shown if t.strip()]
-            ok = any(text in m for m in messages)
+            ok = any(want in m for m in messages)
+            if not ok and cancelled:  # re-drawn old toast, or a new one replacing it: cannot tell
+                observed = f"'{want}' replaced by a '{want}' that cannot be told from the old one"
+                return CheckResult(False, observed, self.describe(), unknown=True)
             return CheckResult(ok, _seen(" | ".join(messages)) or "no message", self.describe())
 
     return _Toast(f"message '{text}' shown")
@@ -267,7 +419,10 @@ def on_page(route: RouteLike) -> Check:
             if route.ready is not None:
                 ready = route.ready.evaluate(page)
                 if not ready.ok:
-                    return CheckResult(False, f"page not ready: {ready.observed}", self.describe())
+                    # the right URL, not ready: as sure as the ready check itself (a text check
+                    # on a missing element cannot tell; an error heading is a sure "no")
+                    observed = f"page not ready: {ready.observed}"
+                    return CheckResult(False, observed, self.describe(), unknown=ready.unknown)
             return CheckResult(True, f"on {route.name}", self.describe())
 
     return _OnPage(f"on page {route.name}")

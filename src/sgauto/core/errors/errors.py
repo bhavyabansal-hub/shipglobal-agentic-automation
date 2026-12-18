@@ -85,6 +85,12 @@ class DbError(InfraError):
     code = "SG107"
 
 
+class HttpError(InfraError):
+    """An HTTP call failed (no connection, timeout, or a status the caller did not expect)."""
+
+    code = "SG109"
+
+
 # --- results and bugs: never healed ------------------------------------------------------------
 
 
@@ -93,6 +99,14 @@ class ResultNotMetError(SgautoError):
 
     category = ErrorCategory.RESULT
     code = "SG200"
+
+
+class RowNotFoundError(ResultNotMetError):
+    """The table was there and its module's `loaded=` proof held, but no row shows the text (on
+    any page): a verdict on the app. Deliberately NOT a LocatorNotFoundError: a missing or
+    unreadable table must never pass as 'this row is gone'."""
+
+    code = "SG201"
 
 
 class AppBehaviourError(SgautoError):

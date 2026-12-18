@@ -36,13 +36,21 @@ def _fill(text: str | None, params: dict[str, Any]) -> str | None:
 @dataclass(frozen=True)
 class Scope:
     """Where to look: a unique visible region. Built from role (+ name), or css, optionally
-    narrowed by text it contains, inside an optional parent scope."""
+    narrowed by text it contains, inside an optional parent scope.
+
+    `has_text` matches any part of the region's text, ignoring case ("ORD-1" also matches "ORD-12").
+    `exact_text=True`: the region must contain an element whose WHOLE text is `has_text` (a table
+    cell "ORD-1"), so "ORD-12" never matches.
+    `literal=True`: its texts are product text found at run time, never a `{placeholder}`
+    template (a row "Your order {order_id} is shipped")."""
 
     role: str | None = None
     name: str | None = None
     css: str | None = None
     has_text: str | None = None
     parent: Scope | None = None
+    exact_text: bool = False
+    literal: bool = False
 
     def __post_init__(self) -> None:
         if (self.role is None) == (self.css is None):
@@ -50,6 +58,8 @@ class Scope:
 
     def with_params(self, params: dict[str, Any]) -> Scope:
         parent = self.parent.with_params(params) if self.parent else None
+        if self.literal:
+            return replace(self, parent=parent)
         return replace(
             self,
             name=_fill(self.name, params),
@@ -67,7 +77,7 @@ class Scope:
             f"role={self.role}" + (f" '{self.name}'" if self.name else "") if self.role else f"css={self.css}"
         )
         if self.has_text:
-            own += f" with text '{self.has_text}'"
+            own += f" with {'exact ' if self.exact_text else ''}text '{self.has_text}'"
         return f"{self.parent.describe()} > {own}" if self.parent else own
 
 
@@ -97,6 +107,7 @@ class Fingerprint:
     scope: Scope | None = None
     exact: bool = True  # text matches whole and case-sensitive
     key: str = ""
+    literal: bool = False  # own texts are product text from run time, never `{placeholder}` templates
 
     def __post_init__(self) -> None:
         if not self.specs():
@@ -124,6 +135,8 @@ class Fingerprint:
         """Fill `{placeholders}` (e.g. order_id=...) in every text, scope included."""
         if not params:
             return self
+        if self.literal:
+            return replace(self, scope=self.scope.with_params(params) if self.scope else None)
         role = (self.role[0], _fill(self.role[1], params)) if self.role else None
         near = (_fill(self.near_text[0], params) or "", self.near_text[1]) if self.near_text else None
         return replace(
@@ -139,12 +152,15 @@ class Fingerprint:
 
     def unfilled(self) -> set[str]:
         """Placeholders still waiting for a value, e.g. {'order_id'}."""
-        texts = [self.label, self.placeholder, self.css, *(v for _k, v in self.extra)]
-        texts += [self.role[1]] if self.role else []
-        texts += [self.near_text[0]] if self.near_text else []
+        texts: list[str | None] = []
+        if not self.literal:
+            texts += [self.label, self.placeholder, self.css, *(v for _k, v in self.extra)]
+            texts += [self.role[1]] if self.role else []
+            texts += [self.near_text[0]] if self.near_text else []
         scope = self.scope
         while scope is not None:
-            texts += [scope.name, scope.css, scope.has_text]
+            if not scope.literal:
+                texts += [scope.name, scope.css, scope.has_text]
             scope = scope.parent
         return {m for t in texts if t for m in _PLACEHOLDER.findall(t)}
 
@@ -154,7 +170,7 @@ class Fingerprint:
 
     def only(self, spec: LocatorSpec) -> Fingerprint:
         """A fingerprint with just one strategy (an agent candidate), same scope and key."""
-        same = {"scope": self.scope, "exact": self.exact, "key": self.key}
+        same = {"scope": self.scope, "exact": self.exact, "key": self.key, "literal": self.literal}
         kind = str(spec.kind)
         if kind == StrategyKind.ROLE:
             return Fingerprint(role=(spec.value, spec.name), **same)  # type: ignore[arg-type]

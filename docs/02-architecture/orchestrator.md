@@ -24,6 +24,13 @@ python -m sgauto run (--suite <name> | --cases TC-1,TC-2) [--module <m>[,<m2>]]
 | 6 | report | Summary per suite/module/panel; healed / real bugs / known bugs; drift; JUnit + HTML | Report can't be written |
 | 7 | agent | Optional (`--agent`): triage, fixer and agent report (run by the CLI after the orchestrator, `03-agent/modes-and-reports.md`) | — |
 
+Built (Phase 1): stage 1 `orchestrator/stages/preflight.py` (`preflight()` → findings ok / warn /
+fail, `exit_code()`), also behind `python -m sgauto doctor` (shows every finding; key names only,
+never values; `--no-browser`, `--no-db`, `--agent`). Missing actor keys only warn (an actor nobody
+uses yet must not block the others). Exit 3 when a panel URL is not on an allowed host or the
+agent memory's MySQL / MariaDB database is the product schema itself (root.yaml `db_name` or
+`DB_NAME` from .env, any case). In attach mode doctor never closes the person's Chrome.
+
 ## 3. Exit codes (Jenkins and the runner use them)
 
 | Code | Meaning |

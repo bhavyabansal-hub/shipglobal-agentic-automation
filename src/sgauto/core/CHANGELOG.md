@@ -2,6 +2,244 @@
 
 Core is `0.x` until the end of Phase 5a, then v1 and locked (D-39). Newest first.
 
+## 0.6.18 (eighteenth and last code review of Phase 1, 2026-12-18)
+- `find_row`: every "no more pages" answer (Next gone OR disabled) must hold still for the
+  settle time (a Next enabled by a second, slower request is not the last page).
+- `show_slide`: the carousel before a Next click is a real reading (never ""), like the rows
+  before a page turn (0.6.16): no change-proof is built from an empty snapshot.
+- `find_row` contract: `loaded` must be false while ANY page loads; a text that stays on screen
+  during the fetch ("Showing 1-10 of 57") is no proof. To be checked on real staging tables.
+- Reports: every text inside any field is redacted, in lists, tuples, sets and dicts too.
+
+## 0.6.17 (seventeenth code review, 2026-12-18)
+- `Route.matches`: a default port counts as no port whatever the scheme (narrows 0.6.10, which
+  broke http in .env + a server that moves to https).
+- `toast_shown` memory is a stack, one entry per action under way: a click with expect=SAVED
+  inside a step with result=SAVED ends only its own. `verified.click` ends every look it started
+  (an agent retry acts twice).
+- Architecture test: framework markers checked against the root.yaml panels only (`combined`
+  can no longer drop out of RESERVED_MARKERS unnoticed).
+
+## 0.6.16 (sixteenth code review, 2026-12-18)
+- New `Check.after_action(page)` hook (no-op by default; `&`, `|`, `~` pass it on): called by
+  the step runner and `verified.click` once the action was judged, also when it failed.
+  `toast_shown` forgets its "before" memory there, so a check shared by many steps
+  (`SAVED = toast_shown(...)`) starts clean.
+- `find_row`: the rows a page turn must change are real rows (never a placeholder, a page in
+  flux or no rows); otherwise WaitTimeoutError, never a Next click proven by page 1's own rows.
+
+## 0.6.15 (fifteenth code review, 2026-12-18)
+- `toast_shown`: when the toasts before the action can never be read, the action is not done
+  (WaitTimeoutError before the click / step), never a click whose effect cannot be proven.
+- `verified.click`: once the click was sent and its effect cannot be told (unknown), an agent's
+  retry is refused like for "page reacted" probes: never a second submit.
+- Steps: a result that could not be checked is not sent to the help desk (its answers are only
+  "app bug" / "give up"): ActionNotVerifiedError (broken), never an app bug.
+- `doctor` in persistent mode never falls back to Playwright's Chromium (the run cannot).
+- HTTP redirects to another origin keep only plain headers (Accept, Accept-Language,
+  User-Agent): no login header of any name (narrows 0.6.14).
+
+## 0.6.14 (fourteenth code review, 2026-12-18)
+- Secret field names: `pass`, `pw`, `pword` as a word (`userPass`, `user_pass`); `passport`,
+  `bypass`, `passenger_count` stay readable.
+- HTTP redirects carry `Authorization` / `Cookie` only to the same scheme + host + port.
+- `set_date`: a `datetime` is refused (pass `.date()`); only date and text inputs
+  (datetime-local / month / week / time: ConfigError until seen on staging).
+
+## 0.6.13 (thirteenth code review, 2026-12-18)
+- Locator cache file: a strategy filled with a secret (a test account) is kept in memory only,
+  never written to `locator_cache.jsonl`.
+- Reporting: only the test layers (ui, domain, api, tests, pytest) judge the app; every other
+  `sgauto.*` package (generators included, and any added later) counts as framework (broken).
+- `find_row`: a missing Next button must stay away for the settle time before it means "last
+  page" (a pager drawn by a second, slower request).
+
+## 0.6.12 (twelfth code review, 2026-12-18)
+- `find_row(..., next_page=)` is now required: the next button, or `None` for a one-page table,
+  said on purpose. Left out, only page 1 was read and a row on page 2 was "not there" (an app
+  verdict since 0.6.10).
+- `on_page`: the right URL but not ready is as sure as the ready check itself (narrows 0.6.11,
+  which made every not-ready unknown): an error heading is a sure "no" (app wrong); a text check
+  on a missing element cannot tell (broken).
+
+## 0.6.11 (eleventh code review, 2026-12-18)
+- `on_page`: the right URL but not ready (ready element missing, page changing) cannot be
+  judged (unknown -> broken); only another URL is a sure "no".
+- Steps: when the last look at the deadline cannot tell, look up to 2 s more for a sure answer;
+  an earlier sure answer is never used (it may predate the app's answer). Replaces 0.6.10.
+- `toast_shown`: an old "Saved" gone and a "Saved" box drawn (re-mount, or a one-at-a-time toast
+  library replacing it) cannot be told apart: unknown (broken), never a pass, never an app bug.
+- Visual: compared in Docker (Linux) only, like making baselines (`can_write_baselines` renamed
+  `on_baseline_platform`): a laptop compare is a ConfigError, never "app wrong" from fonts.
+- `Fingerprint.only()` keeps `literal` (healed fingerprints with brace texts).
+- Row cells: a no-break space matches a space in the own-text (badge) match.
+
+## 0.6.10 (tenth code review, 2026-12-18)
+- `RowNotFoundError` is now a `ResultNotMetError` (code SG201, was SG110): since `loaded=` is
+  required it is a verdict on the app (failed / known bug), never "broken".
+- `find_row`: a table with no row elements at all (div grid) -> InfraError; replaces the 0.6.9
+  "text outside a row" check, which also fired on "No orders match ORD-1" messages. A next button
+  is disabled when it really is, aria-disabled on it or any ancestor (ARIA), or a `disabled`
+  mark on it or its own wrapper; a `disabled` class further up is styling.
+- `toast_shown`: when the look before the action fails, it is tried again for a moment; never
+  recorded -> the check cannot tell (unknown), never "every toast is new".
+- Steps: a sure "no" earlier in the wait is not turned into "unknown" (broken) by an unsure last
+  look at the deadline.
+- `Route.matches`: https://h:443 and https://h are the same place (default ports).
+- HTTP: paths are redacted in kept calls and errors (and again by `forget_secret`).
+- `new-module`: a file whose write fails half way is removed too.
+
+## 0.6.9 (ninth code review, 2026-12-18)
+- `find_row(..., loaded=)` is now REQUIRED: the module's own proof that the table finished
+  loading. "Not on this page" (page on, or RowNotFoundError) is decided only once it holds; a
+  row on screen is still found at once. The guessing rules of 0.6.7 / 0.6.8 are removed (the
+  single-cell empty-state rule and the "No records" word list): each round found a new edge in
+  them. Text shown in the table outside any readable row -> InfraError. Several matches are
+  never "absent". Rows drawn twice (pinned columns) count once by aria-rowindex; a row count
+  that is not a number is ignored; a table gone while counting -> WaitTimeoutError.
+- Reporting: a test's own `pytest.raises(match=)` mismatch (an assert inside pytest) judges the
+  app; `pytest.skip()` is skipped.
+- `BasePage.open()`: refuses a page of another panel than the actor's, and always proves it
+  landed on the route (URL on the route's panel + ready check), also without `ready=`.
+- Visual baselines are rewritten only in a run with `SG_UPDATE_BASELINES=true` (Docker), never
+  by test code: the `update=` argument is removed (left in a test it would pass forever in CI).
+
+## 0.6.8 (eighth code review, 2026-12-17)
+- `find_row`: a grid's `aria-rowcount` is checked against the rows read on ALL pages (it is the
+  whole table's count: paged grids are paged, not refused); fewer rows read than it declares
+  -> InfraError ("only draws the rows on screen"). An empty-state message row ("No records
+  found", "No data available", "Nothing found") also under a header drawn with <td> needs
+  `loaded=` proof.
+- New `Scope.literal` / `Fingerprint.literal`: texts found at run time are product text, never
+  `{placeholder}` templates; the widgets use it (a row "Your order {order_id} is shipped").
+- Captured fingerprints and drift records redact the key, strategy, section and classes.
+- A module may not be named after a reserved marker (config load, not only `new-module`).
+- `compare_screenshot`: a missing baseline raises ConfigError (broken), no longer ok=False
+  (`assert result.ok` made it "app wrong" / a green known bug). `VisualResult.missing` removed.
+- Reporting: an AssertionError judges the app only when raised by a test or the ui / domain /
+  api layer; raised inside our framework layers or any installed library = broken.
+
+## 0.6.7 (seventh code review, 2026-12-17)
+- `find_row`: a single message cell across several columns ("No records found", often drawn
+  before the data arrives) is an empty state and needs `loaded=` proof like a table with no
+  rows; a grid that draws only the rows on screen (aria-rowcount above the rows drawn) raises
+  InfraError instead of "row not there".
+- `toast_shown`: the same old toast drawn again as a new node (a re-mounted layout) stays old.
+- `searchable_dropdown`: a 1-letter option is picked with nothing typed (typing it would show
+  it before any pick); `search=` equal to the option needs `shows=`.
+- Redaction also hides a secret as JSON writes it (a quote or backslash escaped).
+- doctor: an unknown or misspelled DSN scheme (jdbc:mysql, mysqlx, msql) is unsafe; only
+  sqlite / postgres(ql) are known different engines.
+- Reporting: `pytest.xfail()` (a Failed underneath) is skipped (not judged), never failed or a
+  known bug.
+
+## 0.6.6 (sixth code review, 2026-12-17)
+- `toast_shown`: a box already on screen counts only if its earlier text did not hold the wanted
+  text (a toast container gaining another toast, or a countdown ticking, is no new "Saved").
+- `find_row` says "row not there" only when it is proven:
+  - paging ends only at a next button that is surely gone or disabled; two matches (top +
+    bottom pager) -> NotUniqueError; a pager that stays unreadable -> WaitTimeoutError;
+  - more pages left after `max_pages` -> InfraError (not RowNotFoundError);
+  - a table with no data row at all is empty only with `loaded=` proof (e.g. the "No records"
+    message); otherwise WaitTimeoutError (also a div grid without row roles);
+  - a cell matches by its own text beside a badge ("ORD-1" + "New"), never "ORD-12".
+
+## 0.6.5 (fifth code review, 2026-12-17)
+- Toasts: an old toast on screen never proves a new step or click. New optional `Check.before_action(page)`
+  (called by the step runner and `verified.click` just before acting); `toast_shown` remembers
+  the toasts already shown and counts only new ones (or a box whose text changed).
+  `wait_for_toast` removed (it waits AFTER the action, so it cannot tell old from new): use
+  `verified.click(..., expect=toast_shown(text))` or a step's `result=`.
+- A step whose result check cannot be judged (element missing, not unique, page changing)
+  raises `ActionNotVerifiedError` (broken), never `ResultNotMetError` (app wrong / green known bug).
+- Playwright's own `expect()` failing (a plain AssertionError raised inside playwright) is
+  classified broken, never failed / known bug; `playwright.*.expect` is banned by ruff (TID251).
+- `~toast_shown` never passes while the toasts cannot be read (page navigating): unknown.
+- Blank texts refused in `has_text` (contains), `toast_shown`, `url_matches`; `has_text(x, "",
+  exact=True)` and `has_value(x, "")` stay valid checks.
+- `find_row(max_pages < 1)` and `show_slide(max_steps < 0)` refused (they would skip the look).
+- `observe()` never raises on a route typo (reported where routes are used instead).
+- Secrets: every key named in actors.yaml (`user_env`, `pool_env`, `password_env`) and agent.yaml
+  (`dsn_env`) is secret whatever its name (`env.mark_secret`); a token cut at the end of a kept
+  HTTP body leaves no piece; `RunReport.add` redacts every text field.
+- doctor: a MySQL DSN without a database, or with a URL-encoded / quoted name, is checked as
+  the product DB (unsafe unless proven different).
+
+## 0.6.4 (fourth code review of chunk 6, 2026-12-17)
+- New `RowNotFoundError` (SG110): `find_row` found the table but no row. Deliberately not a
+  `LocatorNotFoundError`: a missing table (LocatorNotFoundError) or a table still loading /
+  changing (WaitTimeoutError) can never pass as "this row is gone".
+- `find_row`: a "Loading..." row, a missing table or a page in flux is no proof that paging
+  worked; "several rows" only when more than one row is proven (an uncertain look waits).
+- Blank texts are refused (ConfigError) in find_row, show_slide, searchable_dropdown,
+  hidden_select, open_tab: an empty text matches everything.
+- New `add_secret(value)`: redact a value learned at run time. `BearerAuth` registers the login
+  token and `HttpClient.forget_secret` scrubs the calls already kept; JWT-shaped values are
+  hidden anywhere; more secret names (OTPCode, otpcode, passcode, accessKey, PINValue).
+- Reporting: `pytest.fail(...)` is a failed check (like assert); every report field is redacted.
+- Config: a panel may not have a module's name; a route on a panel not in root.yaml raises
+  ConfigError on first use (never a route that silently matches nothing).
+- doctor: a DSN that cannot be read for sure counts as the product DB (key=value without a
+  database, no scheme, a '/' or '@' in the password).
+
+## 0.6.3 (third code review of chunk 6, 2026-12-17)
+- `RESERVED_MARKERS` (new export): framework + pytest marker names; no panel (config check) or
+  module (`new-module`) may take one (`skip` would silently skip a module's tests).
+- `show_slide`: scrolls the carousel into view; a slide hidden by opacity / visibility / display
+  or covered by another slide is not shown; the move proof is measured inside the carousel (a page
+  scroll or layout shift is no move) and also sees fade and stacked (z-index) carousels.
+- `searchable_dropdown`: the clicked menu item itself never counts as the pick (custom menus).
+- `find_row`: a table still loading when time is up raises WaitTimeoutError, never "absent"
+  (rows never seen are never paged past); only a loaded table with no data row is empty.
+- `HttpClient`: otp / mpin / pin / cvv / cvc / pwd hidden as words of a name (`otp_code`,
+  `loginPin`); `pin_code` / `pincode` (postal code) stay readable.
+- `check_browser` never closes an attached (CDP) Chrome.
+
+## 0.6.2 (second code review of chunk 6, 2026-12-17)
+- `show_slide(..., carousel=Scope)` (new, required): only text inside the carousel counts; `exact=`;
+  the slide is checked after the last click too.
+- `find_row`: a page is loaded only with a data row that is not a placeholder ("Loading...");
+  `loaded=` for a module's own check; paging stops at a next button disabled by attribute,
+  aria-disabled or a `disabled` class on it or a parent; no click after the last page.
+- `searchable_dropdown`: the default proof also finds the pick shown next to the input
+  (react-select / select2 / antd), only inside the field's own container, never in the open menu.
+- `HttpClient`: `allowed_hosts=` narrowing understands wildcards and case; `keep=0` works.
+- `bug_report` refuses a known bug that no longer reproduces (`error_code` KNOWN_BUG_FIXED).
+
+## 0.6.1 (code review of chunk 6, 2026-12-17)
+- `find_row` matches a whole cell (`Scope(exact_text=True)`: "ORD-1" never takes "ORD-12") and
+  reads a page only once it loaded and held still (loader gone, no "Loading..." row, late rows).
+- `open_tab` on the tab already open is fine (no click). `show_slide` checks the slide is really
+  on screen (viewport, not hidden, not clipped) and proves every Next click moved the carousel
+  (also by `transform`).
+- `RunReport`: a run where nothing ran exits 2, never green. A known-bug test counts as
+  `known_bug` only when the app's result was wrong; any other error is `broken`. JUnit removes
+  colour codes and control characters (Jenkins rejected them).
+- `compare_screenshot`: a missing baseline is a failure (`missing=True`, screenshot saved), also
+  on Linux; baselines are made only with `update=True`.
+- `HttpClient`: secret fields redacted by parsing the JSON (any depth, any type; jwt, session,
+  cookie, api key, otp, pin...), field by field for other bodies; `allowed_hosts=` may only narrow
+  ALLOWED_HOSTS (SafetyViolationError).
+- doctor: the agent memory is unsafe only when its MySQL database IS the product schema (exact
+  name), not when its name merely contains it.
+
+## 0.6.0 (Phase 1, chunk 6, 2026-12-17)
+- `config` (D-54): panels come from `root.yaml` (`environments.<env>.panels`: name → URL env var);
+  `Settings.panels`, `Settings.panel_url(name)` (ConfigError naming the .env key),
+  `Settings.is_set(name)`, `Settings.env_value(name)`; actors and modules may only name known
+  panels; `admin_url` / `vendor_url` removed. Routes and sessions use `panel_url`.
+- `http`: `HttpClient` (stdlib, no new dependency): host guard on every request and redirect,
+  `expect=` statuses, `Auth` / `BearerAuth` (refresh once on 401), redacted `HttpExchange`
+  captures (no headers, no query strings, password/token fields hidden); `HttpError` (SG109).
+- `widgets`: searchable dropdown, hidden select, date field, tabs, dialog close / Escape (refused
+  for known-bug dialogs), table row with paging (never guesses between rows), carousel, toast.
+  `verified.select(visible=False)`; new check `has_attribute`.
+- `visual`: `compare_screenshot` → `VisualResult` (CSS masks, threshold, pixel tolerance, diff
+  image); baselines written on Linux only (D-40). Pillow 13 added.
+- `reporting`: `classify` (failure classifier), `outcome`, `TestOutcome`, `RunReport` (counts,
+  exit code, junit.xml / report.html / summary.md / results.json, all redacted), `bug_report`.
+- `browser`: `SessionManager.check_browser()` for preflight / doctor.
+
 ## 0.5.3 (2026-12-17, mypy strict clean)
 - First mypy `--strict` run: 34 errors fixed, no behaviour change. `poll_until` is typed so a
   check answering `None` for "not yet" returns the real type; `RouteLike.name` is read-only;

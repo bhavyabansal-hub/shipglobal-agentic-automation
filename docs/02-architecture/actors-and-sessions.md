@@ -10,7 +10,8 @@
 | `approver` | Admin | Approving / rejecting (cannot approve own work) | `APPROVER_USER` / `APPROVER_PASSWORD` |
 | `vendor` | Vendor | Seeing / using what admin set up | Leased from the `VENDOR_USERS` pool |
 
-Roles and their settings: `config/actors.yaml`. Secrets: `.env` only.
+Roles and their settings: `config/actors.yaml`; an actor's `panel` must be one of the panels in
+`config/root.yaml` (D-54). Secrets: `.env` only.
 
 ## 2. Isolation
 

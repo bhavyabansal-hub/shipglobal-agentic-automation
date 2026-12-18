@@ -25,6 +25,15 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 - Every action verifies its effect; every assertion must be able to fail; known bugs are strict xfail.
 - Every test: level + `ui` + panel + module markers (registered in `pyproject.toml`).
 
+## How to build (owner's rule, 2026-12-17)
+- **One small part at a time**, reviewed before the next (never a whole chunk, then review).
+- **Before code:** write the part's failure list: how it can pass falsely, match the wrong thing,
+  break on a slow page, on something already done, on CI vs laptop, leak a secret, or be
+  bypassed. Tests for that list come first.
+- **Prove every test:** undo the fix (or use a naive version) and see the test fail.
+- **Don't guess the product:** widget behaviour for UI not seen yet stays minimal and is checked
+  against real staging pages (Phase 2) before it grows.
+
 ## After any change
 1. Run (through Python, see Windows note):
    `.\.venv\Scripts\python -m ruff check .` · `python -m ruff format --check .` ·
@@ -49,6 +58,130 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 
 ## Change log
 Newest first.
+
+- 2026-12-18: Eighteenth and last `/code-review` of Phase 1 (owner: stop after round 18): 4
+  findings, fixed as classes, not instances (core 0.6.18): every "end of paging" answer holds
+  still, no change-proof from an empty snapshot (carousel), `loaded=` must cover every page
+  (contract + docs), every text in any report field redacted. 4/4 fixes proven. 567 unit tests
+  pass; ruff, import contracts clean; mypy still blocked by Smart App Control. Next: staging.
+
+- 2026-12-18: Seventeenth `/code-review`: 3 findings; 2 real (both in round-10 / 16 fixes),
+  fixed test-first (core 0.6.17): http -> https panel redirects match again, toast memory is a
+  stack (nested use). The third (`combined` not reserved) was wrong, but its test gap was real
+  and is closed. 4/4 fixes proven. 565 unit tests pass; ruff, import contracts clean; mypy
+  still blocked by Smart App Control.
+
+- 2026-12-18: Sixteenth `/code-review`: 2 findings, both real, fixed test-first (core 0.6.16):
+  `Check.after_action` hook (shared toast checks start clean after each action), page turns
+  proven only against real rows. 5/5 fixes proven. 563 unit tests pass; ruff, import contracts
+  clean; mypy still blocked by Smart App Control.
+
+- 2026-12-18: Fifteenth `/code-review`: 4 findings, all real, fixed test-first (core 0.6.15):
+  no click when old toasts cannot be read, no second click when the effect cannot be told,
+  unchecked results never sent to the help desk (no app bug), doctor matches persistent mode,
+  redirects keep no login header of any name. 5/5 fixes proven. 560 unit tests pass; ruff,
+  import contracts clean; mypy still blocked by Smart App Control.
+
+- 2026-12-18: Fourteenth `/code-review`: 3 findings, all real, fixed test-first (core 0.6.14):
+  `pass` / `pw` password fields redacted, redirects drop the login for another host or scheme,
+  `set_date` refuses datetimes and unseen date/time input types. 5/5 fixes proven. 556 unit
+  tests pass; ruff, import contracts clean; mypy still blocked by Smart App Control.
+
+- 2026-12-18: Thirteenth `/code-review`: 3 findings, all real, fixed test-first (core 0.6.13):
+  locator cache file never holds a secret, every non-test `sgauto.*` layer is framework when an
+  assert fails there, a late pager is never "last page". 3/3 fixes proven. 546 unit tests pass;
+  ruff, import contracts clean; mypy still blocked by Smart App Control.
+
+- 2026-12-18: Twelfth `/code-review`: 2 findings, both real, fixed test-first (core 0.6.12):
+  `find_row` `next_page=` required (None = one page, on purpose), `on_page` keeps the ready
+  check's own certainty (round-11 fix narrowed). 3/3 fixes proven. 543 unit tests pass; ruff,
+  import contracts clean; mypy still blocked by Smart App Control.
+
+- 2026-12-18: Eleventh `/code-review`: 6 findings, all real, fixed test-first (core 0.6.11):
+  on_page not-ready = unknown, unsure last look re-checked (round-10 fix narrowed: no stale
+  answer), replaced toasts = unknown, visual compare in Docker only, `only()` keeps literal,
+  no-break spaces. 7/7 fixes proven. 541 unit tests pass; ruff, import contracts clean; mypy
+  still blocked by Smart App Control.
+
+- 2026-12-18: Tenth `/code-review`: 8 findings, all real, fixed test-first (core 0.6.10):
+  RowNotFoundError judges the app (SG201), unreadable div grids vs "No orders match X"
+  messages, far `disabled` classes, toast look-before retried, unsure last look, default ports,
+  redacted HTTP paths, half-written `new-module` files. 10/10 fixes proven. 537 unit tests pass;
+  ruff, import contracts clean; mypy still blocked by Smart App Control.
+
+- 2026-12-18: Ninth `/code-review`: 8 findings, all real, fixed test-first (core 0.6.9). 4 were
+  in `find_row`'s timing / empty-state guesses (rounds 7-8): instead of patching them again,
+  `find_row` now REQUIRES `loaded=` (the module's proof) and the guessing rules are removed.
+  Also: pytest.raises mismatch = failed, pytest.skip = skipped, BasePage.open checks the panel
+  and where it landed, visual baselines only via `SG_UPDATE_BASELINES` (no `update=` in code).
+  11/11 fixes proven (2 weak tests found by the proof, fixed). 529 unit tests pass; ruff,
+  import contracts clean; mypy still blocked by Smart App Control.
+
+- 2026-12-17: Eighth `/code-review`: 6 findings, all real, fixed test-first (core 0.6.8): paged
+  ARIA grids were refused (round-7 fix too broad: rows now counted over all pages), "No records"
+  under a <td> header, missing visual baseline = broken (raises), asserts in framework / library
+  code = broken, captured fingerprints redacted, modules named like markers refused at load,
+  `literal` texts with braces. 14/14 fixes proven. 526 unit tests pass; ruff, import contracts
+  clean; mypy still blocked by Smart App Control.
+
+- 2026-12-17: Seventh `/code-review`: 8 findings, 7 real, fixed test-first (core 0.6.7):
+  "No records" row drawn before the data, virtual grids, old toast re-drawn as a new node,
+  1-letter dropdown options, JSON-escaped secrets, unknown DSN schemes, `pytest.xfail` = skipped.
+  1 kept as designed (a missing result element = broken, not app bug). 12/12 fixes proven; the
+  full suite caught an over-broad first fix (1-column tables), narrowed. 515 unit tests pass;
+  ruff, import contracts clean; mypy still blocked by Smart App Control.
+
+- 2026-12-17: Sixth `/code-review`: 4 findings, all real, fixed test-first (core 0.6.6): toast
+  containers / countdowns never prove a new toast (gap in the round-5 fix), and `find_row` says
+  "row not there" only when proven (two Next buttons, pager unreadable, pages left after
+  `max_pages`, no readable rows without `loaded=`, cells with a badge). 8/8 fixes proven (one
+  weak test found by the proof and added). 503 unit tests pass; ruff, import contracts clean;
+  mypy still blocked by Smart App Control.
+
+- 2026-12-17: Fifth `/code-review` (owner: review again and again until clean): 11 findings, all
+  real, fixed test-first (core 0.6.5): an old toast never proves a new step / click
+  (`Check.before_action`, `wait_for_toast` removed), a result that cannot be judged = broken,
+  Playwright `expect()` failing = broken (and banned), `~toast_shown` never on a guess, blank
+  check texts refused, `max_pages < 1` refused, route typo never breaks `observe()`, keys named
+  in actors/agent yaml are secret, no token piece left in a cut body, every report field
+  redacted, DSN without / with encoded database name = unsafe. 21/21 fixes proven by undoing
+  them. 493 unit tests pass; ruff, import contracts clean; mypy blocked on this laptop today by
+  Smart App Control (librt DLL), not run.
+
+- 2026-12-17: Fourth `/code-review` of chunk 6: 11 findings, all real, fixed test-first (core
+  0.6.4): `RowNotFoundError` (a missing / unloaded table never passes as "row gone"), paging proof,
+  uncertain looks, blank texts refused, login token + JWT redaction (`add_secret`), more secret
+  names, `pytest.fail` = failed, all report fields redacted, panel vs module names, route panels,
+  unreadable DSNs unsafe. 18/18 fixes proven by undoing them. 471 unit tests pass; ruff, mypy,
+  import contracts clean.
+
+- 2026-12-17: Third `/code-review` of chunk 6: 9 findings, all real, fixed test-first (core 0.6.3):
+  product DB check uses DB_NAME too, panel markers accepted by the architecture checks (broken by
+  the round-2 change), carousel below the fold / faded / stacked / page scroll, custom menu item
+  is no pick, a table still loading is never called empty, marker names reserved for panels and
+  modules, attach mode never closes Chrome, otp/pin field words. Building them found 2 more
+  (fade and z-index carousels never proven moved). 15/15 fixes proven by undoing them.
+  445 unit tests pass; ruff, mypy, import contracts clean.
+
+- 2026-12-17: Second `/code-review` of chunk 6 found 12 more issues, all fixed (core 0.6.2):
+  carousel scoped to itself, table placeholders / class-disabled pagers, dropdown picks shown
+  beside the input, host narrowing with wildcards, `keep=0`, product DB in any DSN spelling,
+  no bug report for a fixed known bug, `new-module` refuses keywords and cleans up a failed write,
+  panel markers registered from `root.yaml` (removed from pyproject). Each fix proven: undoing it
+  makes its test fail (15/15). 411 unit tests pass; ruff, mypy, import contracts clean.
+
+- 2026-12-17: `/code-review` of chunk 6 found 11 issues, all fixed with tests (core 0.6.1): table
+  rows matched exactly and read only once loaded, tab already open, carousel really on screen,
+  empty run never green, known-bug tests that break elsewhere are broken, valid JUnit XML, missing
+  visual baseline fails (also in Docker), stronger HTTP redaction, HTTP hosts can only be narrowed,
+  exact agent-memory DB check. 391 unit tests pass; ruff, mypy, import contracts clean.
+
+- 2026-12-17: Phase 1 chunk 6 (core 0.6.0), Phase 1 built: panels from config (D-54), HTTP client,
+  widgets, visual compare (Pillow), reporting (classifier, exit code, JUnit/HTML/MD/JSON),
+  `doctor` (= preflight stage) and `new-module`. D-55 first module: Authentication. Forbidden
+  import contracts now ignore only core's own pymysql/playwright imports (they broke as soon as a
+  layer imported core; proven to still catch direct imports). Shared unit fixtures moved to
+  `tests/unit/conftest.py`. 372 unit tests pass; ruff, mypy, import contracts clean.
 
 - 2026-12-17: D-53 product bible: one file per module in `knowledge/bible/<m>.md` (background:
   what the module does, its journey); rules proposed from it count only once approved in

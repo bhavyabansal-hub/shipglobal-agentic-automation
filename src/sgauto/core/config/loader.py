@@ -16,6 +16,7 @@ from pydantic import BaseModel, SecretStr, ValidationError
 
 from sgauto.core.config import env
 from sgauto.core.config.models import (
+    RESERVED_MARKERS,
     ActorsConfig,
     AgentConfig,
     DbSettings,
@@ -46,14 +47,38 @@ class Settings:
     cdp_url: str | None  # attach mode only: local Chrome started with --remote-debugging-port
     shard: tuple[int, int]  # (index, count), 1-based; (1, 1) = not sharded (D-42)
     allowed_hosts: tuple[str, ...]
-    admin_url: str | None
-    vendor_url: str | None
+    panel_urls: dict[str, str | None]  # every panel of root.yaml -> its base URL (None = not set)
     db: DbSettings | None
     overrides: dict[str, str] = field(default_factory=dict)
+    update_baselines: bool = False  # SG_UPDATE_BASELINES: this run rewrites visual baselines
 
     @property
     def config_dir(self) -> Path:
         return self.root_dir / "config"
+
+    def is_set(self, name: str) -> bool:
+        """Is this .env key set (non-empty)? For preflight checks: names only, never values."""
+        return env.is_set(name)
+
+    def env_value(self, name: str) -> str | None:
+        """A raw .env value for upper layers that need one (e.g. the agent's memory DSN).
+        May be secret: never log or print it."""
+        return env.get(name)
+
+    @property
+    def panels(self) -> tuple[str, ...]:
+        """The product's panels, from root.yaml (D-54)."""
+        return tuple(self.panel_urls)
+
+    def panel_url(self, panel: str) -> str:
+        """The base URL of a panel; ConfigError when the panel is unknown or its URL is not set."""
+        if panel not in self.panel_urls:
+            raise ConfigError(f"unknown panel '{panel}' (panels in root.yaml: {', '.join(self.panels)})")
+        url = self.panel_urls[panel]
+        if url is None:
+            env_name = self.root.environments[self.environment].panels[panel]
+            raise ConfigError(f"no URL for the {panel} panel (set {env_name} in .env)")
+        return url
 
     def setup_for(self, module: str) -> str:
         """'ui' or 'api': the module's own choice, else the default from root.yaml."""
@@ -144,6 +169,8 @@ def _modules(config_dir: Path) -> dict[str, ModuleConfig]:
         if path.name.startswith("_"):
             continue
         module = _parse(ModuleConfig, path)
+        if module.module in RESERVED_MARKERS:  # its marker would mean "skip" / "slow" ... for pytest
+            raise ConfigError(f"modules/{path.name}: '{module.module}' is a reserved marker name")
         if module.module != path.stem:
             raise ConfigError(
                 f"modules/{path.name} says module '{module.module}'; it must match the file name"
@@ -154,6 +181,25 @@ def _modules(config_dir: Path) -> dict[str, ModuleConfig]:
         if missing:
             raise ConfigError(f"module '{module.module}' depends on unknown modules {sorted(missing)}")
     return modules
+
+
+def _check_panels(panels: tuple[str, ...], actors: ActorsConfig, modules: dict[str, ModuleConfig]) -> None:
+    """Actors and modules may only name panels that root.yaml defines (D-54), and no panel may
+    share a module's name (one pytest marker would select both)."""
+    known = ", ".join(panels)
+    if clash := sorted(set(panels) & set(modules)):
+        raise ConfigError(f"panels {clash} have the name of a module in config/modules/: rename one")
+    for name, actor in actors.actors.items():
+        if actor.panel not in panels:
+            raise ConfigError(
+                f"actor '{name}' uses unknown panel '{actor.panel}' (panels in root.yaml: {known})"
+            )
+    for module in modules.values():
+        unknown = sorted(set(module.panels) - set(panels))
+        if unknown:
+            raise ConfigError(
+                f"module '{module.module}' uses unknown panels {unknown} (panels in root.yaml: {known})"
+            )
 
 
 def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None) -> Settings:
@@ -182,13 +228,21 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
     except ValueError as exc:
         raise ConfigError(f"BROWSER_MODE must be one of {[m.value for m in BrowserMode]}") from exc
 
+    actors = _parse(ActorsConfig, config_dir / "actors.yaml")
+    agent = _parse(AgentConfig, config_dir / "agent.yaml")
+    env.mark_secret(
+        *(name for a in actors.actors.values() for name in (a.user_env, a.pool_env, a.password_env) if name),
+        agent.memory.dsn_env,
+    )
+    modules = _modules(config_dir)
+    _check_panels(tuple(env_cfg.panels), actors, modules)
     _settings = Settings(
         root_dir=root,
         environment=environment,
         root=root_cfg,
-        actors=_parse(ActorsConfig, config_dir / "actors.yaml"),
-        modules=_modules(config_dir),
-        agent=_parse(AgentConfig, config_dir / "agent.yaml"),
+        actors=actors,
+        modules=modules,
+        agent=agent,
         browser=browser,
         headless=root_cfg.defaults.headless
         if headless_raw is None
@@ -197,9 +251,11 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
         cdp_url=_cdp_url(env.get("CDP_URL")),
         shard=_shard(env.get("SG_SHARD")),
         allowed_hosts=_hosts(env.get(env_cfg.allowed_hosts_env)),
-        admin_url=_url(env_cfg.admin_url_env),
-        vendor_url=_url(env_cfg.vendor_url_env),
+        panel_urls={panel: _url(name) for panel, name in env_cfg.panels.items()},
         db=_db(env_cfg.db_name),
+        update_baselines=_parse_bool(
+            "SG_UPDATE_BASELINES", env.get("SG_UPDATE_BASELINES", "false") or "false"
+        ),
     )
     return _settings
 

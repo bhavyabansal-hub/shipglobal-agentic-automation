@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 import sgauto
+from sgauto.core import RESERVED_MARKERS
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "sgauto"
@@ -60,10 +61,22 @@ def test_outside_core_imports_core_only_through_its_package() -> None:
     assert not offenders, "Import core via `from sgauto.core import ...`:\n" + "\n".join(offenders)
 
 
-def test_suites_are_complete_and_use_registered_markers() -> None:
+def registered_markers() -> set[str]:
+    """Markers pytest knows: pyproject.toml + one per panel of root.yaml (tests/conftest.py)."""
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    markers = pyproject["tool"]["pytest"]["ini_options"]["markers"]
-    registered = {m.split(":")[0].split("(")[0] for m in markers}
+    listed = {m.split(":")[0].split("(")[0] for m in pyproject["tool"]["pytest"]["ini_options"]["markers"]}
+    return listed | PANELS
+
+
+def test_framework_markers_are_all_reserved() -> None:
+    """Every marker in pyproject.toml that is not a module is in RESERVED_MARKERS, so no panel or
+    module can take its name (the two lists cannot drift apart)."""
+    modules = {p.stem for p in (CONFIG / "modules").glob("*.yaml") if not p.name.startswith("_")}
+    assert registered_markers() - ROOT_PANELS - modules <= RESERVED_MARKERS  # combined included
+
+
+def test_suites_are_complete_and_use_registered_markers() -> None:
+    registered = registered_markers()
     for path in sorted((CONFIG / "suites").glob("*.yaml")):
         suite = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert set(suite) == SUITE_KEYS, f"{path.name}: keys {sorted(set(suite) ^ SUITE_KEYS)}"
@@ -86,7 +99,15 @@ def test_env_example_has_no_values_for_secrets() -> None:
 
 # --- Test cases are the test functions (D-51) ----------------------------------------------------
 LEVELS = {"smoke", "sanity", "regression"}
-PANELS = {"admin", "vendor", "combined"}
+# panel markers: every panel of config/root.yaml (D-54) + "combined" (several actors / panels)
+ROOT_PANELS = {
+    panel
+    for environment in yaml.safe_load((ROOT / "config" / "root.yaml").read_text(encoding="utf-8"))[
+        "environments"
+    ].values()
+    for panel in environment["panels"]
+}
+PANELS = ROOT_PANELS | {"combined"}  # panel markers a test may carry: a product panel, or combined
 SCRIPT_DIRS = ("ui", "api", "smoke")
 
 
@@ -128,10 +149,7 @@ def _script_tests() -> list[tuple[str, ast.FunctionDef, set[str]]]:
 
 def test_every_test_is_a_proper_test_case() -> None:
     """D-51: a test function IS the test case: docstring, TCMS id, level, ui/api, panel, module."""
-    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    registered = {
-        m.split(":")[0].split("(")[0] for m in pyproject["tool"]["pytest"]["ini_options"]["markers"]
-    }
+    registered = registered_markers()
     modules = {p.stem for p in (CONFIG / "modules").glob("*.yaml") if not p.name.startswith("_")}
     problems = []
     for name, func, marks in _script_tests():
@@ -320,3 +338,9 @@ def test_every_page_and_flow_action_is_a_step() -> None:
                 elif (kind == "flow" or _keyword_is_true(deco, "skill")) and not _has_keyword(deco, "effect"):
                     problems.append(f"{where}: skill step without effect= (flows and skill=True steps)")
     assert not problems, "\n".join(problems)
+
+
+def test_panel_markers_count_as_registered() -> None:
+    """Panels are registered from root.yaml at runtime (tests/conftest.py), not in pyproject: the
+    marker checks above must still accept `@pytest.mark.admin` and suites using it."""
+    assert registered_markers() >= ROOT_PANELS

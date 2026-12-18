@@ -41,6 +41,7 @@ from sgauto.core.assist import (
 from sgauto.core.config.loader import settings
 from sgauto.core.constants import Effect
 from sgauto.core.errors import (
+    ActionNotVerifiedError,
     ConfigError,
     PreconditionError,
     ResultNotMetError,
@@ -172,16 +173,28 @@ def _resolve(
     return built
 
 
+_GRACE_S = 2.0  # how long a look that could not tell at the deadline may take to become sure
+
+
 def _poll(check: Check, page: Page, timeout_s: float) -> CheckResult:
-    """Poll until ok; return the last result (ok or not)."""
+    """Poll until ok; return the last result. When the last look at the deadline could not tell
+    (a re-render), look a moment longer for a sure answer. An earlier sure answer is never used:
+    it may be from before the app had answered."""
     last: list[CheckResult] = []
 
     def attempt() -> bool:
         last[:] = [check.evaluate(page)]
         return last[0].ok
 
+    def sure() -> bool:
+        last[:] = [check.evaluate(page)]
+        return not last[0].unknown
+
     with contextlib.suppress(WaitTimeoutError):
         poll_until(attempt, timeout_s=timeout_s, interval_s=0.2, message=check.describe())
+    if last[0].unknown:
+        with contextlib.suppress(WaitTimeoutError):
+            poll_until(sure, timeout_s=_GRACE_S, interval_s=0.2, message=check.describe())
     return last[0]
 
 
@@ -207,8 +220,12 @@ def _run[R](fn: StepFunction[Any, R], owner: Any, args: tuple[Any, ...], kwargs:
         try:
             if needs is not None:
                 _ensure_needs(needs, page, info, timeouts.action / 1000)
-            value = fn.fn(owner, *args, **kwargs)
-            _ensure_result(result, page, info, fn.spec.timeout_s or timeouts.navigation / 1000)
+            try:
+                result.before_action(page)  # an old toast on screen never proves this step
+                value = fn.fn(owner, *args, **kwargs)
+                _ensure_result(result, page, info, fn.spec.timeout_s or timeouts.navigation / 1000)
+            finally:
+                result.after_action(page)  # judged: a shared check starts clean next time
         except Exception as exc:  # every failure ends the step in the report, not only ours
             code = exc.code if isinstance(exc, SgautoError) else type(exc).__name__
             bus().publish(StepFailed(**common, error_code=code, message=redact(str(exc))[:500]))
@@ -238,6 +255,14 @@ def _ensure_result(result: Check, page: Page, info: StepInfo, timeout_s: float) 
     seen = _poll(result, page, timeout_s)
     if seen.ok:
         return
-    error = ResultNotMetError(f"step '{info.does}': expected {seen.expected}; observed: {seen.observed}")
+    error: SgautoError
+    if seen.unknown:  # element missing / not unique / page changing: the app was never judged
+        # not asked: the help desk's only answers to a result are "app bug" or "give up", and
+        # an unjudged result is never an app bug
+        raise ActionNotVerifiedError(
+            f"step '{info.does}': result could not be checked ({seen.expected}); observed: {seen.observed}"
+        )
+    else:
+        error = ResultNotMetError(f"step '{info.does}': expected {seen.expected}; observed: {seen.observed}")
     ask(TroubleKind.RESULT_NOT_MET, error, page=page)  # only bug / give up / human skip: all raise
     raise error

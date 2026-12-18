@@ -14,11 +14,13 @@ from dotenv import dotenv_values
 from sgauto.core.errors.errors import ConfigError
 
 _values: dict[str, str] | None = None
+_secret_keys: set[str] = set()  # keys config names for logins, passwords, DSNs (any spelling)
 
 
 def load(env_file: Path | None = None) -> None:
     """Load once. `env_file` must exist if given; a missing default .env is fine."""
     global _values  # noqa: PLW0603 (process-wide singleton by design)
+    _secret_keys.clear()  # named again by the config that is loaded with these values
     file_values: dict[str, str] = {}
     if env_file is not None:
         if not env_file.is_file():
@@ -31,6 +33,7 @@ def reset() -> None:
     """Forget loaded values (tests only)."""
     global _values  # noqa: PLW0603
     _values = None
+    _secret_keys.clear()
 
 
 def _all() -> dict[str, str]:
@@ -62,13 +65,21 @@ _SECRET_WORDS = ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "DSN", "COOKIE", "_US
 _MIN_SECRET_LEN = 4
 
 
+def mark_secret(*names: str) -> None:
+    """Keys whose values are secret whatever they are called (actors.yaml `user_env` /
+    `password_env` / `pool_env`, agent.yaml `dsn_env`): the config loader names them."""
+    _secret_keys.update(n for n in names if n)
+
+
 def secret_values() -> list[str]:
     """Values that must never appear in logs, reports or agent prompts (passwords, tokens, the
-    test account names ...). Longest first, so a redactor replaces whole values."""
+    test account names ...): keys with a secret word in their name, and keys marked secret by
+    the config. Longest first, so a redactor replaces whole values."""
     found = {
         v.strip()
         for k, v in _all().items()
-        if any(word in k.upper() for word in _SECRET_WORDS) and len(v.strip()) >= _MIN_SECRET_LEN
+        if (k in _secret_keys or any(word in k.upper() for word in _SECRET_WORDS))
+        and len(v.strip()) >= _MIN_SECRET_LEN
     }
     parts = {p.strip() for v in found for p in v.split(",") if len(p.strip()) >= _MIN_SECRET_LEN}
     return sorted(found | parts, key=len, reverse=True)

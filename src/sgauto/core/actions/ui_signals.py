@@ -1,5 +1,8 @@
 """UI signals: page busy (loaders), toasts. No fixed sleeps: everything polls a real signal.
 
+Waiting for a toast is `verified.click(..., expect=toast_shown(text))` or a step's `result=`:
+they look before the action, so an old toast never counts (a wait after the action cannot).
+
 Loader selectors are product-specific: the ui layer registers them with `set_loaders()`.
 """
 
@@ -46,14 +49,3 @@ def toasts(page: Page) -> list[str]:
     except Error:
         return []
     return [" ".join(t.split()) for t in texts if t.strip()]
-
-
-def wait_for_toast(page: Page, text: str, *, timeout_s: float | None = None) -> str:
-    """Wait for a toast containing `text`; return its full text."""
-    timeout = timeout_s if timeout_s is not None else settings().root.defaults.timeouts_ms.toast / 1000
-    return poll_until(
-        lambda: next((t for t in toasts(page) if text in t), None),
-        timeout_s=timeout,
-        interval_s=0.1,
-        message=f"toast '{text}'",
-    )

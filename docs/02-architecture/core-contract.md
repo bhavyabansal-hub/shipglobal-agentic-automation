@@ -18,25 +18,27 @@ it has a contract.
 
 | Area | Exports |
 |---|---|
-| Config | `settings()` (typed, loaded once) |
+| Config | `settings()` (typed, loaded once); `RESERVED_MARKERS`; `settings().panels`, `settings().panel_url(name)` (panels from `root.yaml`, D-54) |
 | Guards | `assert_allowed_host()`, `assert_safe_link()` |
 | Browser | `SessionManager`, `AccountPool`, `Navigator`, `BrowserMode` |
 | Observer (H4) | `observe()`, `Observation` |
 | Actors | `BaseActor` |
-| Locators (H5) | `Fingerprint`, `Scope`, `LocatorSpec`, `name_fingerprints()`, `smart_locator()`, `register_strategy()`, `ElementFingerprint`, `set_fingerprint_sink()` |
-| Steps (H1) | `step` decorator (does / needs / result / effect / skill), `Effect`, `Check`, `CheckResult`, check builders (`on_page`, `visible`, `hidden`, `enabled`, `has_text`, `has_value`, `count_is`, `url_matches`, `toast_shown`, `dialog_open`, `dialog_closed`) |
+| Locators (H5) | `Fingerprint`, `Scope` (`literal=True`: run-time product text, never a `{placeholder}` template), `LocatorSpec`, `name_fingerprints()`, `smart_locator()`, `register_strategy()`, `ElementFingerprint`, `set_fingerprint_sink()` |
+| Steps (H1) | `step` decorator (does / needs / result / effect / skill), `Effect`, `Check`, `CheckResult`, check builders (`on_page`, `visible`, `hidden`, `enabled`, `has_text`, `has_value`, `has_attribute`, `count_is`, `url_matches`, `toast_shown` (only a toast new since the action counts), `dialog_open`, `dialog_closed`); `Check.before_action(page)` hook, called just before the action a check proves. `Check.after_action(page)` once that action was judged (also on failure): event checks forget their memory. A result that cannot be judged = `ActionNotVerifiedError` (broken), a sure no = `ResultNotMetError` |
 | Skills (H2) | `skills` registry, `SkillSpec` |
 | Help desk (H3) | `Assist`, `NoAssist`, `set_assist()`, `Trouble`, `TroubleKind`, `Resolution`, `ResolutionKind`, `AssistContext`, `StepInfo`, `EvidenceRefs`, `Level`, `track_test()` |
-| Actions | `verified` (click, fill, select, check, upload; each proves its effect, values never in errors), `ui_signals` (`set_loaders`, `wait_until_idle`, `toasts`, `wait_for_toast`) |
-| Widgets | date picker, searchable dropdown, hidden select, dialog, carousel, tabs, data table, toast |
-| Visual | `compare_screenshot()` (masks, threshold, baseline path) |
+| Actions | `verified` (click, fill, select (`visible=False` for hidden selects), check, upload; each proves its effect, values never in errors), `ui_signals` (`set_loaders`, `wait_until_idle`, `toasts`); a toast is proven by `click(expect=toast_shown(...))` |
+| Widgets | `widgets` module: `searchable_dropdown`, `hidden_select`, `set_date`, `open_tab`, `close_dialog`, `press_escape` (refused for known-bug dialogs), `find_row` (table with paging; `next_page=` required (`None` = one page, on purpose); `loaded=` required: the module's proof the table finished loading, "not on this page" is never decided from timing; `RowNotFoundError` only when the row is proven not there: never on two Next buttons, unread pages after `max_pages`, or rows it cannot read), `show_slide` (carousel, `carousel=` scope) |
+| Visual | `compare_screenshot()` → `VisualResult` (CSS masks, threshold, pixel tolerance; baselines `test_data/baselines/<browser>/`, made and compared on Linux (Docker) only, D-40, rewritten only in a `SG_UPDATE_BASELINES=true` run; a missing baseline raises ConfigError) |
+| Redaction | `redact()`, `add_secret()` (a value learned at run time, e.g. a login token) |
+| Reporting | `RunReport` (counts, exit code (nothing ran = 2), junit.xml / report.html / summary.md / results.json), `TestOutcome`, `outcome()`, `classify()` (failure classifier; an AssertionError is "app wrong" only when a test or the ui / domain / api layer raised it: Playwright's `expect()` (banned), our framework's or a library's own asserts = broken), `bug_report()` |
 | Base classes | `BasePage`, `BaseComponent`, `DbModel` + `Row` (table models, typed rows), `Route`, `PageSignature`, `register_route()`, `match_route()` (H7) |
 | DB | `database()`, `close_database()`, `Database` (`fetch_one`, `fetch_all`, `fetch_value`, `check_read_only`), `DbError` |
-| HTTP | `HttpClient` (API-ready) |
+| HTTP | `HttpClient` (get/post/put/patch/delete, `expect=` status, host guard on requests and redirects, redacted `exchanges`), `BearerAuth` (login given by the caller, refresh once on 401), `HttpResponse`, `HttpExchange` |
 | State (H8) | `run_id()`, `worker_id()`, `unique_name()`, `run_state()`, `is_owned_by_run()`, `checkpoint()`, `load_run()` |
 | Waits | `poll_until(check, timeout_s=, message=, retry_on=)` (waits for a TRUTHY answer; raises `WaitTimeoutError`), `wait_for_cron()`, `next_cron_slot()`; the only place allowed to sleep |
 | Events (H6) | `events` bus + event types |
-| Errors (H9) | `SafetyViolationError`, `ConfigError`, infra errors, `AppBehaviourError`, `StepSkippedByHuman` |
+| Errors (H9) | `SafetyViolationError`, `ConfigError`, infra errors (incl. `HttpError` SG109), `ResultNotMetError` + `RowNotFoundError` SG201 (a proven missing row judges the app), `AppBehaviourError`, `StepSkippedByHuman` |
 | Constants | timeouts, browsers, tags, suites, confidence, levels, strategy kinds, error codes |
 
 Anything not exported is internal and may change without notice.

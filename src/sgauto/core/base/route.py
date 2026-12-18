@@ -73,13 +73,22 @@ class Route:
         the panel's base path (e.g. /admin from ADMIN_URL) equals the route path."""
         parts = urlsplit(url)
         panel = _panel_url(self.panel)
-        if panel is None or (parts.hostname, parts.port) != (panel.hostname, panel.port):
+        if panel is None or (parts.hostname, _port(parts)) != (panel.hostname, _port(panel)):
             return False  # another panel (or no URL for this panel): never this page
         base, path = panel.path.rstrip("/"), parts.path
         if base and not (path == base or path.startswith(base + "/")):
             return False
         rest = path[len(base) :].rstrip("/") or "/"
         return bool(self._regex.fullmatch(rest))
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _port(parts: SplitResult) -> int | None:
+    """None for the scheme's default port: https://h:443 and https://h are the same place, and so
+    are http://h (in .env) and https://h (where the server moves it). Any other port counts."""
+    return None if parts.port == _DEFAULT_PORTS.get(parts.scheme) else parts.port
 
 
 _routes: dict[str, Route] = {}
@@ -107,9 +116,15 @@ def match_route(url: str, panel: str | None = None) -> Route | None:
 
 
 def _panel_url(panel: str) -> SplitResult | None:
-    """The panel's URL (ADMIN_URL / VENDOR_URL), None if not configured."""
-    url = getattr(settings(), f"{panel}_url", None)
-    return urlsplit(url) if isinstance(url, str) and url else None
+    """The panel's base URL (panels in root.yaml, D-54); None when its URL is not set in .env
+    (doctor reports that). A panel root.yaml does not define is a typo: ConfigError, never a
+    route that silently matches nothing (routes are built at import, before settings load, so
+    this is checked on first use)."""
+    s = settings()
+    if panel not in s.panels:
+        raise ConfigError(f"route panel '{panel}' is not in root.yaml (panels: {', '.join(s.panels)})")
+    url = s.panel_urls.get(panel)
+    return urlsplit(url) if url else None
 
 
 def _route_name(url: str) -> str | None:

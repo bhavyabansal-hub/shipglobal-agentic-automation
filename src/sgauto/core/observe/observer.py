@@ -11,6 +11,7 @@ is published, and the next action stops (`raise_if_unsafe()`).
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -53,18 +54,39 @@ _VISIBLE_MESSAGES_JS = """
 
 
 _patterns: tuple[tuple[str, ...], re.Pattern[str] | None] = ((), None)
+_runtime_secrets: set[str] = set()  # learned while running (a login token), never in .env
+_runtime_lock = threading.Lock()
+_MIN_RUNTIME_SECRET = 4  # the same floor as secrets from .env; shorter would blank ordinary words
+
+
+def add_secret(value: str) -> bool:
+    """Redact `value` from now on everywhere (a token the run got at login). Returns False for a
+    value too short to redact safely (it would blank ordinary text)."""
+    value = value.strip()
+    if len(value) < _MIN_RUNTIME_SECRET:
+        return False
+    with _runtime_lock:
+        _runtime_secrets.add(value)
+    return True
 
 
 def _secret_pattern() -> re.Pattern[str] | None:
     """One regex for every secret, in plain, URL-encoded and any-case forms (cached)."""
     global _patterns  # noqa: PLW0603 - cache, rebuilt when .env values change
-    secrets = tuple(env.secret_values())
+    with _runtime_lock:
+        learned = set(_runtime_secrets)
+    secrets = tuple(sorted(set(env.secret_values()) | learned, key=len, reverse=True))
     if secrets != _patterns[0]:
-        forms = {f for s in secrets for f in (s, quote(s, safe=""), quote_plus(s))}
+        forms = {f for s in secrets for f in (s, quote(s, safe=""), quote_plus(s), _json_form(s))}
         ordered = sorted(forms, key=len, reverse=True)
         pattern = re.compile("|".join(re.escape(f) for f in ordered), re.IGNORECASE) if ordered else None
         _patterns = (secrets, pattern)
     return _patterns[1]
+
+
+def _json_form(secret: str) -> str:
+    """The secret as JSON writes it inside a string (a quote or backslash gets escaped)."""
+    return json.dumps(secret)[1:-1]
 
 
 def redact(text: str) -> str:
@@ -239,10 +261,14 @@ class Observer:
             pass
         with self._lock:
             recent = list(self.events)
+        try:
+            route = _route_namer(page.url)
+        except Exception:  # a route typo (ConfigError) is reported where routes are used, never here
+            route = None
         return Observation(
             actor=self.actor,
             url=redact(page.url),
-            route=_route_namer(page.url),
+            route=route,
             title=redact(title),
             aria=redact(aria)[:_MAX_ARIA],
             visible_text=[redact(t) for t in texts],

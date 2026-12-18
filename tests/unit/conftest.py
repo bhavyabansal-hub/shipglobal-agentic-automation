@@ -1,4 +1,5 @@
-"""Isolation for core unit tests: no real .env, no leftover settings, a private copy of config/."""
+"""Isolation for all unit tests (core, orchestrator, cli): no real .env, no leftover settings,
+a private copy of config/."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from sgauto.core.events import reset_bus
 from sgauto.core.locators import reset_locator_memory
 from sgauto.core.state import reset_run_state
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 ENV_KEYS = (
     "SG_ROOT",
     "SG_ENV",
@@ -33,6 +34,17 @@ ENV_KEYS = (
     "DB_SSL_CA",
     "SG_RUN_ID",
     "PYTEST_XDIST_WORKER",
+    "ADMIN_USER",
+    "ADMIN_PASSWORD",
+    "APPROVER_USER",
+    "APPROVER_PASSWORD",
+    "VENDOR_USERS",
+    "VENDOR_PASSWORD",
+    "BROWSER_MODE",
+    "CDP_URL",
+    "SG_SHARD",
+    "ANTHROPIC_API_KEY",
+    "AGENT_MEMORY_DSN",
 )
 
 
@@ -78,3 +90,13 @@ def shared_browser() -> Iterator[Browser]:
             browser = pw.chromium.launch(headless=True)
         yield browser
         browser.close()
+
+
+@pytest.fixture(autouse=True)
+def _forget_runtime_secrets() -> Iterator[None]:
+    """Secrets learned at run time (add_secret: login tokens) do not leak into other tests."""
+    yield
+    from sgauto.core.observe import observer  # noqa: PLC0415
+
+    with observer._runtime_lock:
+        observer._runtime_secrets.clear()

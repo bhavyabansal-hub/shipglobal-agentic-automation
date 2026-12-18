@@ -118,7 +118,8 @@
 | Anthropic API key (in `.env` / Jenkins only) | Phase 5a |
 | Test accounts (owner will give later) + read-only DB user | Phase 2 |
 | Small shared MySQL schema for agent memory (not `qa_1`); SQLite until then | Phase 5a |
-| Which module first while Services info is pending (suggested: vendor orders, knowledge exists) | Phase 6 planning |
+| ~~Which module first~~ → **Authentication** (D-55) | decided 2026-12-17 |
+| Authentication's part of the product bible (`knowledge/bible/authentication.md`) | before Phase 6 |
 | How Services work (screen recording is enough) | Phase 6 |
 | Product bible export, one file per module, into `knowledge/bible/` (D-53) | Phase 6 (first module earlier if possible) |
 
@@ -292,3 +293,137 @@ skills, help desk, verified actions; (6) widgets, visual, reporting, `doctor`, `
   to write `docs/04-modules/<m>.md` with proposed business rules that a person approves; the bible
   is never an oracle by itself. RAG reconsidered only if it can't be split by module, and never
   for expected values. Open item: owner to export the first module's part (format, size, sensitive data?).
+- **2026-12-17 (chunk 6):** Owner committed and said: start chunk 6 with panels from config; the
+  first module is **Authentication** (D-55, replaces Services as first; D-05 updated). **Phase 1
+  chunk 6 built (core 0.6.0):** panels from `root.yaml` (D-54; a new panel = one config line + its
+  URL, no code), HTTP client (staging-only incl. redirects, token refresh, redacted captures),
+  widgets (dropdown, hidden select, date, tabs, dialog, table paging, carousel, toast), visual
+  compare (baselines on Linux only), reporting (classifier, exit codes, JUnit / HTML / summary /
+  JSON, bug reports), `doctor` (also stage 1 preflight) and `new-module`. Found and fixed while
+  building: a dropdown pick could pass without picking (search text = option), the import
+  contracts for pymysql/playwright would have failed as soon as any layer imported core.
+  372 unit tests pass. Phase 1 is built; next: code review of chunk 6, then Phase 2 (needs test
+  accounts, staging URLs, read-only DB user) and `new-module authentication` once its bible part
+  is in.
+- **2026-12-17 (chunk 6 review):** Owner asked for a proper code review before giving staging URLs
+  and DB details. `/code-review` of chunk 6 found 11 real issues, all fixed with tests (core
+  0.6.1): `find_row` could pick ORD-12 for ORD-1 and gave up on tables still loading; `open_tab`
+  failed on the open tab; `show_slide` thought off-screen slides were shown; a run with zero tests
+  was green; a known-bug test broken by anything (e.g. a missing locator) stayed green; JUnit could
+  be invalid XML for Jenkins; a missing visual baseline was silently created on Linux (CI could
+  never fail); HTTP captures could keep tokens (jwt, numeric otp, escaped quotes); `HttpClient`
+  could be pointed at any host; doctor flagged memory DBs whose name only contained the product
+  schema. 391 unit tests pass. Next: owner fills `.env` (URLs, hosts, read-only DB user) and runs
+  `doctor`; then Phase 2.
+- **2026-12-17 (chunk 6, second review):** Owner was unhappy that the first review found 11
+  problems ("you are not coding by thinking properly") and asked for another review. Cause agreed:
+  code was written for the happy path, tests only checked what was expected to work. New way of
+  working: before each piece, list how it can lie or break (false pass, wrong match, slow page,
+  already done, CI vs laptop, secrets, guard bypass), write those tests first, and prove each test
+  by undoing the fix. Second review found 12 more real issues, all fixed (core 0.6.2), each proven
+  (15/15 tests fail when their fix is undone; 2 weak tests found that way and strengthened).
+  Panel markers now come from `root.yaml` only. 411 unit tests pass.
+- **2026-12-17 (why issues keep coming):** Owner asked why issues keep appearing. Root causes
+  agreed: parts built too big before review; failure cases not listed before coding; round-1
+  fixes were themselves rushed (5 of the 12 round-2 issues were in those fixes); widgets built
+  for UI libraries never seen on ShipGlobal staging. Rule added to `CLAUDE.md` ("How to build").
+- **2026-12-17 (chunk 6, third review):** Owner asked for another review. 9 findings, all real;
+  built the new way (tests first and seen failing, then the fix, then each fix undone to prove its
+  test: 15/15). One finding was caused by the round-2 change (panel markers moved out of
+  pyproject broke the architecture marker checks). Working this way found 2 more gaps the
+  reviewer missed (fade and z-index carousels) and 4 weak tests, all strengthened. Judgement
+  calls: `pincode` / `pin_code` kept readable (Indian postal code); overlays on a slide that are
+  not its own wrapper are not accepted (would let a covered slide pass). Core 0.6.3, 445 tests.
+- **2026-12-17 (chunk 6, fourth review):** Owner: "fix all the real issues it finds". 11 findings,
+  all real, fixed test-first and proven (18/18 tests fail when their fix is undone). Thinking
+  about how each fix could fail changed 3 of the reviewer's suggestions: a missing table now
+  raises a different error than a missing row (the suggested fix would still let
+  `pytest.raises(LocatorNotFoundError)` pass on an error page); the login token is also scrubbed
+  from calls already kept; route panels are checked on first use (routes are built before
+  settings load). Core 0.6.4, 471 tests.
+- **2026-12-17 (fifth review, loop until clean):** Owner: the approach was wrong (built too much
+  before reviewing, coded without first thinking what to build); review again and again until
+  all issues are fixed, without drifting from the aim. Round 5: 11 findings, all real (several in
+  chunk 5 code: steps / checks). Fixed test-first, 21/21 proven. Judgement calls: the stale-toast
+  fix needed a small design addition (`Check.before_action`: event checks remember what was on
+  screen before the action) and `wait_for_toast` was removed (it waits after the action, so it
+  can never tell an old toast from a new one); the hook was first named `before` and clashed with
+  widget attributes, caught by the full suite. Core 0.6.5, 493 tests. mypy could not run (Smart
+  App Control blocked its librt DLL today).
+- **2026-12-17 (sixth review):** 4 findings (down from 11), all real; one was a gap in the
+  round-5 toast fix (a container / countdown changing its text made an old "Saved" look new).
+  The other 3 were all "row not there" said without proof in `find_row`. Judgement call: a table
+  with no data row at all now needs the module's `loaded=` proof to count as empty (a slow fetch
+  without a loader and a div grid without row roles look the same); a false fail at worst.
+  The proof run found one weak test (unreadable pager), added. Core 0.6.6, 503 tests.
+- **2026-12-17 (seventh review):** Owner: keep going until a round finds nothing. 8 findings,
+  7 real and fixed (core 0.6.7, 515 tests, 12/12 proven). Not changed (judgement, owner to
+  confirm): "a step result whose element is surely absent (error page) should be failed / app
+  bug". Kept as broken (round 5): a missing element is either the app being wrong or our
+  locator being stale; broken is never green (a known bug never passes on it) and still fails
+  the run, so the human decides with the evidence. The first empty-state fix was too broad
+  (a 1-column table's single row looked like a message row); the full suite caught it.
+- **2026-12-17 (eighth review):** 6 findings, all real; 2 were in round-7 fixes (aria-rowcount
+  is the whole table's count, so every paged ARIA grid was refused; the empty-state rule missed
+  tables with a <td> header). Judgement calls: empty-state words ("No records", "No data",
+  "Nothing found") are matched like the loading words, only to ask for `loaded=` proof (a
+  false fail at worst); a missing visual baseline now raises instead of returning ok=False.
+  Core 0.6.8, 526 tests, 14/14 proven.
+- **2026-12-18 (ninth review):** 8 findings, all real. Pattern seen: 4 were again in
+  `find_row`'s guesses of "table finished loading" (each round patched a guess, the next found a
+  new edge). Decision (owner to confirm): stop guessing. `find_row` requires `loaded=`, the
+  module's own proof (false while loading); the empty-state rules are removed. That is less code
+  and follows the owner's rule "don't guess the product". Also fixed: pytest.raises mismatch /
+  pytest.skip classification, BasePage.open panel + landing check, visual baselines only via the
+  run switch `SG_UPDATE_BASELINES`. Core 0.6.9, 529 tests, 11/11 proven.
+- **2026-12-18 (tenth review):** 8 findings, all real; 1 was in the round-9 "text outside a
+  row" check (it also fired on "No orders match ORD-1"), replaced by a structural check (no row
+  elements at all). Judgement calls: RowNotFoundError now judges the app (loaded= proves it);
+  aria-disabled on an ancestor does disable a button (ARIA, and Playwright will not click it),
+  only a far `disabled` class is ignored. Core 0.6.10, 537 tests, 10/10 proven.
+- **2026-12-18 (eleventh review):** 6 findings, all real (fewer, and smaller). 1 corrected a
+  round-10 fix (an early sure answer could judge a page that kept changing: now the step looks
+  again briefly, else broken). Rule applied throughout: when the framework cannot tell, the
+  result is "broken", never "app wrong" (on_page not ready, replaced toasts, laptop visual
+  compare). Core 0.6.11, 541 tests, 7/7 proven.
+- **2026-12-18 (twelfth review):** 2 findings, both real. `find_row` `next_page=` required (like
+  `loaded=`: a choice said on purpose, never a default that judges the app). `on_page` round-11
+  fix narrowed: a sure mismatch on the right URL is an app bug, only an unjudgeable ready check
+  is broken. Core 0.6.12, 543 tests, 3/3 proven.
+- **2026-12-18 (thirteenth review):** 3 findings, all real: locator cache file leaked filled
+  values (now: secrets stay in memory), `sgauto.generators` missing from the framework list
+  (now a rule: only test layers judge, any other sgauto package is framework), a late pager
+  read as the last page (now held to the same settle time as rows). Core 0.6.13, 546 tests,
+  3/3 proven.
+- **2026-12-18 (fourteenth review):** 3 findings, all real (2 security): `pass` / `pw` field
+  names, login headers on cross-host redirects, `set_date` with datetimes / unseen input types.
+  Per "don't guess the product", unseen date/time inputs are refused, not built. Core 0.6.14,
+  556 tests, 5/5 proven.
+- **2026-12-18 (fifteenth review):** 4 findings, all real: a possible double submit (toast
+  proof that cannot be judged + agent retry), unchecked results offered "app bug" at the help
+  desk, doctor vs persistent mode, other login headers on redirects (round-14 fix widened to an
+  allowlist). Core 0.6.15, 560 tests, 5/5 proven.
+- **2026-12-18 (sixteenth review):** 2 findings, both real: a shared `toast_shown` check kept
+  one action's memory (new `after_action` hook pairs with `before_action`), and a page turn
+  could be proven against a "Loading..." snapshot. Core 0.6.16, 563 tests, 5/5 proven.
+- **2026-12-18 (seventeenth review):** 3 findings; 2 real and both in my own recent fixes
+  (round-10 default ports broke http -> https; round-16 single memory slot broke nested use).
+  1 wrong (`combined` IS reserved) but it showed a test gap, closed. Lesson: a fix's own failure
+  list must include how it changes cases that worked before. Core 0.6.17, 565 tests, 4/4 proven.
+- **2026-12-18 (owner decision):** stop the review loop after round 18; freeze core and go to
+  real staging (`doctor`, then check widgets against the Authentication pages). Why findings
+  kept coming: (1) `find_row`, toasts and step certainty guessed UI not seen yet, so every rule
+  had a counterexample; (2) fixes patched the reported case, not the class (redirect headers,
+  ports, toast memory), and some broke cases that worked; (3) each fix added code to review.
+  From now on: fix the class, list what the fix could break, verify on real pages, build one
+  small part at a time.
+- **2026-12-18 (eighteenth and last review):** 4 findings, fixed as classes: every "no more
+  pages" answer holds still (gone or disabled), every change-proof snapshot must be real
+  (carousel, like table rows), every text in any report field redacted. `loaded=` must be false
+  while any page loads: contract only, to verify on real tables. Core 0.6.18, 567 tests, 4/4
+  proven. Review loop closed: rounds 5-18 fixed ~70 real issues.
+- **Open items for Phase 2 (real staging):** check `find_row` (loaded= per page, paging), toast
+  check (one-at-a-time libraries, re-mounts), `show_slide`, `set_date`, the "visible() missing =
+  app bug" judgement on ready checks, and the round-7 question (a surely-absent result element =
+  broken) against the real Authentication pages. mypy: blocked by Smart App Control on this
+  laptop; run it in Docker / Jenkins or allow it.

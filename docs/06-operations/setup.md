@@ -19,7 +19,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install --no-deps -e .
 .\.venv\Scripts\python -m pre_commit install
 Copy-Item .env.example .env      # then fill it in YOURSELF; never paste values in chat or commits
-.\.venv\Scripts\python -m sgauto doctor      # Phase 1: checks keys (names only), hosts, DB, browser
+.\.venv\Scripts\python -m sgauto doctor      # checks keys (names only), panel hosts, DB read-only, browser
 ```
 
 ## Steps (macOS / Linux terminal)
