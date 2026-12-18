@@ -60,7 +60,7 @@ approve. What is "correct" comes from the Business rules in `docs/04-modules/kyc
 | **Brain** | Claude: reasons when memory is not enough (L2) | `brain-and-tools.md` |
 | **Tools** | The only things Claude can do; each one guarded | `brain-and-tools.md` |
 | **Guard** | Checks every tool call: host, data ownership, budget, mode | `brain-and-tools.md` |
-| **Judge** | Plain-code rules that decide heal / bug / known bug / needs human, and the confidence | `healing-and-recovery.md` |
+| **Judge** | Plain-code rules that decide heal / bug / needs human, and the confidence | `healing-and-recovery.md` |
 | **Human channel** | Asks you (terminal, in-browser panel, TCMS) and continues | `human-channel.md` |
 | **Memory** | Fingerprints, heals, page map, learned paths, scores | `memory-and-learning.md` |
 | **Bootstrap + Builder** | Tests a module that has no scripts, then writes its full script suite | `module-builder.md` |

@@ -1,1 +1,1 @@
-"""Vendor API clients (later)."""
+"""Vendor API clients (Phase 8), one file per module."""

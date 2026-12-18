@@ -23,6 +23,7 @@ from playwright.sync_api import Error, Locator, Page
 from sgauto.core.actions import ui_signals
 from sgauto.core.assist import ResolutionKind, TroubleKind, ask, healed, rejected
 from sgauto.core.config.loader import settings
+from sgauto.core.constants import ms, seconds
 from sgauto.core.errors import (
     ActionNotVerifiedError,
     BlockedError,
@@ -53,7 +54,7 @@ Act = Callable[[Locator], tuple[Probe, Callable[[], None]]]
 
 
 def _timeout_s() -> float:
-    return settings().root.defaults.timeouts_ms.action / 1000
+    return seconds(settings().root.defaults.timeouts_ms.action)
 
 
 def _ignore(_: object) -> None:
@@ -77,7 +78,13 @@ def _attempt(page: Page, fp: Fingerprint, act: Act, *, what: str, visible: bool,
     except Error as exc:  # covered by a popup, not stable, detached, timed out after the click ...
         raise BlockedError(f"{what} on {fp.describe()} did not happen: {_first_line(exc)}") from exc
     try:
-        poll_until(probe, timeout_s=_timeout_s(), interval_s=0.1, message=what, retry_on=(Error,))
+        poll_until(
+            probe,
+            timeout_s=_timeout_s(),
+            interval_s=seconds(settings().timing.poll),
+            message=what,
+            retry_on=(Error,),
+        )
     except WaitTimeoutError as exc:
         bus().publish(ActionUnverified(run_id=run_id(), element=fp.key, expected=what))
         hint = getattr(probe, "hint", "")
@@ -219,7 +226,7 @@ def click(page: Page, fp: Fingerprint, *, expect: Check | None = None, **params:
             probe = _Expected(page, expect, _Reacted(page))
         else:
             probe = _Expected(page, expect)
-        return probe, lambda: loc.click(timeout=_timeout_s() * 1000)
+        return probe, lambda: loc.click(timeout=ms(_timeout_s()))
 
     try:
         _perform(page, fp, act, what=f"click ({expect.describe()})" if expect else "click (page reacts)")
@@ -236,8 +243,8 @@ def fill(page: Page, fp: Fingerprint, value: str, *, expect_value: str | None = 
 
     def act(loc: Locator) -> tuple[Probe, Callable[[], None]]:
         return (
-            lambda: loc.input_value(timeout=1000) == want,
-            lambda: loc.fill(value, timeout=_timeout_s() * 1000),
+            lambda: loc.input_value(timeout=settings().timing.quick_look) == want,
+            lambda: loc.fill(value, timeout=ms(_timeout_s())),
         )
 
     _perform(page, fp, act, what="fill (value read back)")
@@ -251,7 +258,7 @@ def select(page: Page, fp: Fingerprint, option: str, *, visible: bool = True, **
     def act(loc: Locator) -> tuple[Probe, Callable[[], None]]:
         return (
             lambda: option in loc.evaluate("el => Array.from(el.selectedOptions).map(o => o.label.trim())"),
-            lambda: _ignore(loc.select_option(label=option, force=not visible, timeout=_timeout_s() * 1000)),
+            lambda: _ignore(loc.select_option(label=option, force=not visible, timeout=ms(_timeout_s()))),
         )
 
     _perform(page, fp, act, what=f"select '{option}'", visible=visible)
@@ -263,8 +270,8 @@ def check(page: Page, fp: Fingerprint, checked: bool = True, **params: Any) -> N
 
     def act(loc: Locator) -> tuple[Probe, Callable[[], None]]:
         return (
-            lambda: loc.is_checked(timeout=1000) == checked,
-            lambda: loc.set_checked(checked, timeout=_timeout_s() * 1000),
+            lambda: loc.is_checked(timeout=settings().timing.quick_look) == checked,
+            lambda: loc.set_checked(checked, timeout=ms(_timeout_s())),
         )
 
     _perform(page, fp, act, what="tick" if checked else "untick")
@@ -279,7 +286,7 @@ def upload(page: Page, fp: Fingerprint, files: Path | Sequence[Path], **params: 
     def act(loc: Locator) -> tuple[Probe, Callable[[], None]]:
         return (
             lambda: loc.evaluate("el => Array.from(el.files || []).map(f => f.name)") == names,
-            lambda: loc.set_input_files(paths, timeout=_timeout_s() * 1000),
+            lambda: loc.set_input_files(paths, timeout=ms(_timeout_s())),
         )
 
     _perform(page, fp, act, what=f"upload {len(names)} file(s)", visible=False)

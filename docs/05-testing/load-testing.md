@@ -1,6 +1,6 @@
 # Load testing
 
-> Status: Decided (D-25): **Locust**
+> Status: Decided (D-25): **Locust** · Phase 9, after the API layer (D-57)
 
 ## 1. Approach
 
@@ -10,14 +10,16 @@
   which is what users actually feel.
 - Why not hundreds of browsers: each needs a lot of CPU/RAM and would overload the test machine
   before the app.
-- API-level load for the backend can grow here when the fresh API layer exists (D-23).
+- Built after the API layer (D-57): Locust users call the same endpoint catalog and client
+  functions as the API tests (`api/endpoints`, `api/<face>`), so no path is written twice.
 
 ## 2. Layout
 
 ```
 loadtests/
   locustfile.py           entry: picks user classes by profile
-  users/<module>_users.py Locust user classes (HTTP)
+  users/{admin,vendor,franchise}_users.py  Locust user classes per face (HTTP)
+  users/mixed_users.py    admin + vendor + franchise traffic together
   browser_probe.py        a few Playwright browsers timing key pages during the load
 config/load/profiles.yaml light / normal / peak + thresholds
 ```
@@ -37,5 +39,5 @@ Jenkins build fails (`jenkins/load.Jenkinsfile`).
 
 ## 5. Safety
 
-Staging hosts only (same `ALLOWED_HOSTS` guard). Read/browse scenarios by default; anything that
+Staging hosts only (same allowed-hosts guard, `root.yaml`). Read/browse scenarios by default; anything that
 creates data uses run-unique names and only where the owner agrees. Agree load windows with the team.

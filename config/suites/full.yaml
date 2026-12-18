@@ -3,6 +3,6 @@ include_markers: [smoke, sanity, regression, slow]
 exclude_markers: []
 browsers: [chromium, msedge, firefox, webkit]
 workers: 4
-retries: 1
+retries: 0
 timeout_minutes: 240
 agent: false

@@ -1,5 +1,5 @@
 """Reusable widget helpers: searchable dropdown, hidden select, date field, tabs, dialog (close
-button; Escape refused for known-bug dialogs), data table with paging, carousel.
+button; Escape refused where it loses data), data table with paging, carousel.
 A toast is proven with `toast_shown` (only a toast that is new since the action counts).
 Use as `from sgauto.core import widgets` → `widgets.searchable_dropdown(page, L.COUNTRY, "India")`.
 """

@@ -1,15 +1,18 @@
 """Run report: one `TestOutcome` per test, the failure classifier, the exit code, and the files
-in `artifacts/<run-id>/` (junit.xml, report.html, summary.md, results.json), plus bug reports.
+in `artifacts/<run-id>/` (junit.xml, report.html, summary.md, results.json, bugs.md), plus bug
+reports.
 
 Statuses (docs/03-agent/modes-and-reports.md §5): passed · healed · failed (real app bug) ·
-broken (the test broke) · known_bug (strict xfail) · skipped. Exit code (orchestrator.md §3):
-0 when every test is passed / healed / known_bug, 3 on any safety violation, else 1.
+broken (the test broke) · skipped. No known bugs (D-58): a bug is always failed, and
+`pytest.xfail` is broken. Exit code (orchestrator.md §3): 0 when every test is passed / healed,
+3 on any safety violation, else 1.
 
 Everything written is redacted: no secret, password or token ever reaches a report.
 """
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
@@ -18,9 +21,10 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field, fields, replace
 from enum import Enum
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree as ET
 
-from sgauto.core.constants import ErrorCategory, ExitCode, ResultStatus
+from sgauto.core.constants import JSON_INDENT, ErrorCategory, ExitCode, ResultStatus, TestLayer
 from sgauto.core.errors import (
     AppBehaviourError,
     ResultNotMetError,
@@ -31,12 +35,13 @@ from sgauto.core.errors import (
 from sgauto.core.observe import redact
 
 _MESSAGE_MAX = 1000
-KNOWN_BUG_FIXED = "KNOWN_BUG_FIXED"  # error_code of a known-bug test that passed (bug fixed?)
+_LINE_MAX = 200  # one line of a bug list
+_KEY_LEN = 16  # hex digits of a test's key (sha256 of its real node id)
+XFAIL_NOT_ALLOWED = "XFAIL_NOT_ALLOWED"  # error_code of a test that called pytest.xfail (D-58)
 _ORDER = (
     ResultStatus.FAILED,
     ResultStatus.BROKEN,
     ResultStatus.SKIPPED,
-    ResultStatus.KNOWN_BUG,
     ResultStatus.HEALED,
     ResultStatus.PASSED,
 )
@@ -58,9 +63,12 @@ class TestOutcome:
     category: ErrorCategory | None = None
     error_code: str = ""
     message: str = ""  # redacted, short
-    known_bug: str = ""  # bug id of a strict xfail
+    layer: TestLayer | None = None  # ui / api (its marker): the bug register groups by it
     heals: int = 0
     evidence: tuple[str, ...] = ()  # file paths relative to the run folder (screenshots, traces)
+    # set by RunReport.add from the REAL node id, before it is redacted:
+    key: str = ""  # a hash of it: the same test in every run, never the redacted id (they collide)
+    node: str = ""  # what pytest can run: the id, or its function when the id held a secret
 
     @property
     def safety(self) -> bool:
@@ -71,34 +79,26 @@ def classify(
     error: BaseException | None,
     *,
     heals: int = 0,
-    known_bug: str = "",
     skipped: bool = False,
 ) -> tuple[ResultStatus, ErrorCategory | None]:
-    """The failure classifier: what a test's ending MEANS.
+    """The failure classifier: what a test's ending MEANS. No known bugs (D-58).
 
     - no error: passed, or healed when the core verified a heal / recovery (D-41);
-    - a known bug (strict xfail) that failed on the app's result: known_bug; one that broke for
-      another reason: broken; one that PASSED: failed (the bug may be fixed: update the known bugs
-      list, never silently green);
+    - pytest.xfail(): broken (it would hide a bug; a test never expects to fail);
     - a human skip or a pytest skip: skipped;
     - a safety stop: broken + safety (exit 3);
     - the app is wrong (AppBehaviourError, a step result not met, a failed assert): failed;
     - anything else (locator, timing, session, config, a crash in our code): broken."""
-    if skipped or isinstance(error, (StepSkippedByHuman, *_PYTEST_XFAILED)):
-        # pytest.xfail() (a Failed underneath) stops the test before any verdict
+    if isinstance(error, _PYTEST_XFAILED):  # checked first: XFailed is a Failed underneath
+        return ResultStatus.BROKEN, ErrorCategory.INFRA
+    if skipped or isinstance(error, (StepSkippedByHuman, *_PYTEST_SKIPPED)):
         return ResultStatus.SKIPPED, ErrorCategory.SKIPPED
     if error is None:
-        if known_bug:  # expected to fail, but passed: never silently green
-            return ResultStatus.FAILED, ErrorCategory.RESULT
         return (ResultStatus.HEALED if heals else ResultStatus.PASSED), None
     # An AssertionError judges the app only when a test (or the ui / domain / api layer) raised
     # it. Playwright's expect() (its LOCATOR found nothing), our framework's own asserts and any
-    # library's mean the test broke: never "failed", never a green known bug.
+    # library's mean the test broke: never "failed".
     judged = not (isinstance(error, AssertionError) and _raised_outside_tests(error))
-    if known_bug and judged and isinstance(error, _APP_RESULT):
-        # only the app being wrong reproduces the bug; a test that broke for another reason
-        # (locator, timeout, config, our own code) is broken, never a green known bug
-        return ResultStatus.KNOWN_BUG, ErrorCategory.APP_BUG
     for kinds, meaning in _MEANINGS:
         if judged and isinstance(error, kinds):
             return meaning
@@ -145,21 +145,20 @@ def _pytest_failed() -> tuple[type[BaseException], ...]:
     return (failed,)
 
 
-def _pytest_xfailed() -> tuple[type[BaseException], ...]:
-    """pytest.xfail("...") raises XFailed, a SUBCLASS of Failed, and pytest.skip("...") raises
-    Skipped: the test stopped unjudged."""
+def _pytest_outcome(name: str) -> tuple[type[BaseException], ...]:
+    """pytest's XFailed (a SUBCLASS of Failed, from pytest.xfail) or Skipped (pytest.skip)."""
     try:
-        from _pytest.outcomes import Skipped, XFailed  # noqa: PLC0415 - optional, like _pytest_failed
+        from _pytest import outcomes  # noqa: PLC0415 - optional, like _pytest_failed
     except ImportError:
         return ()
-    xfailed: type[BaseException] = XFailed
-    skipped: type[BaseException] = Skipped
-    return (xfailed, skipped)
+    kind: type[BaseException] = getattr(outcomes, name)
+    return (kind,)
 
 
 _LIBRARY_DIRS = _library_dirs()
 _PYTEST_FAILED = _pytest_failed()
-_PYTEST_XFAILED = _pytest_xfailed()
+_PYTEST_XFAILED = _pytest_outcome("XFailed")
+_PYTEST_SKIPPED = _pytest_outcome("Skipped")
 _APP_RESULT: tuple[type[BaseException], ...] = (
     AppBehaviourError,
     ResultNotMetError,
@@ -183,19 +182,18 @@ def outcome(
     error: BaseException | None = None,
     *,
     heals: int = 0,
-    known_bug: str = "",
     skipped: bool = False,
     **details: object,
 ) -> TestOutcome:
     """Build an outcome from how a test ended (the pytest plugin calls this)."""
-    status, category = classify(error, heals=heals, known_bug=known_bug, skipped=skipped)
+    status, category = classify(error, heals=heals, skipped=skipped)
     message = ""
     if error is not None:
         message = redact(str(error) or type(error).__name__)[:_MESSAGE_MAX]
     code = error.code if isinstance(error, SgautoError) else (type(error).__name__ if error else "")
-    if error is None and known_bug and status is ResultStatus.FAILED:
-        message = f"known bug {known_bug} did not reproduce: is it fixed? Update the known bugs list"
-        code = KNOWN_BUG_FIXED
+    if isinstance(error, _PYTEST_XFAILED):
+        message = f"pytest.xfail is not allowed (D-58): a bug must fail the test. {message}"[:_MESSAGE_MAX]
+        code = XFAIL_NOT_ALLOWED
     return TestOutcome(
         test_id=test_id,
         name=name,
@@ -203,7 +201,6 @@ def outcome(
         category=category,
         error_code=code,
         message=message,
-        known_bug=known_bug,
         heals=heals,
         **details,  # type: ignore[arg-type]
     )
@@ -228,12 +225,26 @@ class RunReport:
     run_id: str
     outcomes: list[TestOutcome] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        given, self.outcomes = self.outcomes, []
+        for result in given:  # outcomes given to the constructor are redacted like add()'s
+            self.add(result)
+
     def add(self, result: TestOutcome) -> None:
         """Kept redacted: every report file is written from these (test ids carry parameters such
         as account names; an outcome may be built without outcome()). EVERY text field, so a
         field added later cannot be missed."""
-        cleaned = {f.name: _redact_all(getattr(result, f.name)) for f in fields(result)}
-        self.outcomes.append(replace(result, **cleaned))
+        raw = result.test_id
+        shown = redact(raw)
+        result = replace(
+            result,
+            key=result.key or hashlib.sha256(raw.encode("utf-8")).hexdigest()[:_KEY_LEN],
+            node=result.node or (raw if shown == raw else raw.split("[", 1)[0]),
+        )
+        cleaned: dict[str, Any] = {  # each field keeps its type: _redact_all only swaps text
+            f.name: _redact_all(getattr(result, f.name)) for f in fields(result) if f.name != "key"
+        }
+        self.outcomes.append(replace(result, **cleaned))  # key: a hash, no secret; redacting it merges bugs
 
     def counts(self) -> dict[ResultStatus, int]:
         seen = Counter(o.status for o in self.outcomes)
@@ -256,12 +267,32 @@ class RunReport:
             "html": folder / "report.html",
             "summary": folder / "summary.md",
             "json": folder / "results.json",
+            "bugs": folder / "bugs.md",
         }
         files["junit"].write_bytes(self.junit())
         files["html"].write_text(self.html(), encoding="utf-8")
         files["summary"].write_text(self.summary(), encoding="utf-8")
         files["json"].write_text(self.json(), encoding="utf-8")
+        files["bugs"].write_text(self.bugs_page(), encoding="utf-8")
         return files
+
+    def bugs(self) -> list[TestOutcome]:
+        """This run's app bugs (failed: the app was wrong), never broken or skipped tests."""
+        return [o for o in self._sorted() if o.status is ResultStatus.FAILED]
+
+    def bugs_page(self) -> str:
+        """bugs.md: this run's app bugs by module, for developers (the register keeps them all)."""
+        lines = [f"# App bugs found in run {self.run_id}", ""]
+        found = self.bugs()
+        if not found:
+            return "\n".join([*lines, "No app bugs in this run."]) + "\n"
+        for module in sorted({o.module or "-" for o in found}):
+            lines += [f"## {module}", ""]
+            for o in (b for b in found if (b.module or "-") == module):
+                where = " · ".join(x for x in (o.panel, o.layer.value if o.layer else "", o.tcms_id) if x)
+                lines += [f"- **{_one_line(o.name)}** ({where}) `{o.test_id}`", f"  - {_one_line(o.message)}"]
+            lines.append("")
+        return "\n".join(lines)
 
     # --- formats -------------------------------------------------------------------------------
     def summary(self) -> str:
@@ -288,15 +319,11 @@ class RunReport:
         if healed:
             lines += ["", "## Healed (verified by the core, check the locators)", ""]
             lines += [f"- `{o.test_id}` ({o.heals} heal(s))" for o in healed]
-        known = [o for o in self.outcomes if o.status is ResultStatus.KNOWN_BUG]
-        if known:
-            lines += ["", "## Known bugs still present", ""]
-            lines += [f"- {o.known_bug}: `{o.test_id}`" for o in known]
         return "\n".join(lines) + "\n"
 
     def junit(self) -> bytes:
-        """JUnit XML for Jenkins: failed -> failure, broken -> error, skipped -> skipped; healed and
-        known_bug pass (with a property saying so)."""
+        """JUnit XML for Jenkins: failed -> failure, broken -> error, skipped -> skipped; healed
+        passes (with a property saying so)."""
         counts = self.counts()
         suite = ET.Element(
             "testsuite",
@@ -316,7 +343,7 @@ class RunReport:
             for key, value in (
                 ("status", o.status.value),
                 ("tcms_id", o.tcms_id),
-                ("known_bug", o.known_bug),
+                ("layer", o.layer.value if o.layer else ""),
             ):
                 if value:
                     ET.SubElement(props, "property", name=key, value=_xml(value))
@@ -339,7 +366,7 @@ class RunReport:
                 "counts": {s.value: n for s, n in self.counts().items()},
                 "tests": [asdict(o) for o in self.outcomes],
             },
-            indent=2,
+            indent=JSON_INDENT,
             default=str,
         )
 
@@ -352,7 +379,7 @@ class RunReport:
         rows = "".join(
             f'<tr class="{o.status.value}"><td>{_e(o.status.value)}</td><td><code>{_e(o.test_id)}</code>'
             f"<div>{_e(o.name)}</div></td><td>{_e(o.module)}</td><td>{o.duration_s:.1f}s</td>"
-            f"<td>{_e(o.known_bug or o.error_code)}</td><td><pre>{_e(o.message)}</pre>"
+            f"<td>{_e(o.error_code)}</td><td><pre>{_e(o.message)}</pre>"
             f"{''.join(f'<a href="{_e(p)}">{_e(Path(p).name)}</a> ' for p in o.evidence)}</td></tr>"
             for o in self._sorted()
         )
@@ -364,19 +391,13 @@ class RunReport:
 
 def bug_report(result: TestOutcome, *, steps: list[str], expected: str, environment: str) -> str:
     """A bug report a developer can act on (Markdown, redacted). Only for real app bugs."""
-    if result.status not in (ResultStatus.FAILED, ResultStatus.KNOWN_BUG):
+    if result.status is not ResultStatus.FAILED:
         raise ValueError(f"bug reports are for app bugs, not '{result.status}' ({result.test_id})")
-    if result.error_code == KNOWN_BUG_FIXED:
-        raise ValueError(
-            f"{result.known_bug} no longer reproduces ({result.test_id}): not a new bug; check it is"
-            " fixed and update the known bugs list"
-        )
     lines = [
         f"# {_one_line(result.name or result.test_id)}",
         "",
         f"- Module: {result.module or '-'} · Panel: {result.panel or '-'} · Environment: {environment}",
         f"- Test: `{result.test_id}`" + (f" · TCMS {result.tcms_id}" if result.tcms_id else ""),
-        *([f"- Known bug: {result.known_bug}"] if result.known_bug else []),
         "",
         "## Steps",
         *(f"{n}. {step}" for n, step in enumerate(steps, 1)),
@@ -407,7 +428,7 @@ def _e(text: str) -> str:
 
 def _one_line(text: str) -> str:
     first = text.strip().splitlines()[0] if text.strip() else ""
-    return first[:200]
+    return first[:_LINE_MAX]
 
 
 _HTML = """<!DOCTYPE html>
@@ -416,14 +437,14 @@ _HTML = """<!DOCTYPE html>
 body{{font:14px system-ui,sans-serif;margin:24px;color:#222}} h1{{margin:0 0 4px}}
 .tiles{{display:flex;gap:8px;margin:16px 0}} .tile{{padding:8px 14px;border-radius:6px;background:#f2f2f2}}
 .tile b{{display:block;font-size:22px}} .failed b,.broken b{{color:#b00020}} .healed b{{color:#a86b00}}
-.passed b,.known_bug b{{color:#1b7a2f}} table{{border-collapse:collapse;width:100%}}
+.passed b{{color:#1b7a2f}} table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}}
 tr.failed td:first-child,tr.broken td:first-child{{color:#b00020;font-weight:600}}
 pre{{white-space:pre-wrap;margin:0;font-size:12px}} code{{font-size:12px}}
 </style></head><body>
 <h1>Run {run}</h1><div>Exit code <b>{code}</b></div>
 <div class="tiles">{tiles}</div>
-<table><thead><tr><th>Status</th><th>Test</th><th>Module</th><th>Time</th><th>Code / bug</th>
+<table><thead><tr><th>Status</th><th>Test</th><th>Module</th><th>Time</th><th>Code</th>
 <th>Message / evidence</th></tr></thead><tbody>{rows}</tbody></table>
 </body></html>
 """

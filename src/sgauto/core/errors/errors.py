@@ -86,7 +86,8 @@ class DbError(InfraError):
 
 
 class HttpError(InfraError):
-    """An HTTP call failed (no connection, timeout, or a status the caller did not expect)."""
+    """An HTTP call got no answer from the app (no connection, timeout, a staging gateway's
+    502 / 503 / 504). A WRONG answer is the app's: UnexpectedStatusError / UnexpectedBodyError."""
 
     code = "SG109"
 
@@ -114,6 +115,20 @@ class AppBehaviourError(SgautoError):
 
     category = ErrorCategory.APP_BUG
     code = "SG300"
+
+
+class UnexpectedStatusError(AppBehaviourError):
+    """An API answered with a status the call did not expect (checklist 3-4): the app is wrong,
+    the test fails and the bug is recorded. The message names method, endpoint, expected, got."""
+
+    code = "SG301"
+
+
+class UnexpectedBodyError(AppBehaviourError):
+    """An API answered with the expected status but a body that cannot be read (not JSON): the
+    app is wrong, the test fails and the bug is recorded."""
+
+    code = "SG302"
 
 
 class StepSkippedByHuman(SgautoError):  # noqa: N818 (name is part of the agreed public API)

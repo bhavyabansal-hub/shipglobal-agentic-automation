@@ -422,6 +422,84 @@ skills, help desk, verified actions; (6) widgets, visual, reporting, `doctor`, `
   (carousel, like table rows), every text in any report field redacted. `loaded=` must be false
   while any page loads: contract only, to verify on real tables. Core 0.6.18, 567 tests, 4/4
   proven. Review loop closed: rounds 5-18 fixed ~70 real issues.
+- **2026-12-18 (owner, D-56):** the owner shared the API repo's config: URLs and actors in
+  `root.yaml`, `.env` only for DB (and Redis). There is also a **franchise panel**, to be
+  automated like admin and vendor (UI and API). API URLs differ from the UI URLs. A first version
+  kept accounts in `actors.yaml`, URLs of the UI only and a `login_route` per actor; the owner
+  asked why not one file, where the API URLs are, and how one login route scales to many routes.
+  Decided: one `root.yaml` (staging_domain, UI `panels`, `apis`, `actors` with test accounts),
+  `.env` only DB credentials (real API tokens later), no routes in config (each module's
+  `domain/routes`, login page included). The owner said the API passwords are staging test
+  passwords (not real). Guards kept: off-staging host = safety stop, account values redacted,
+  maker / checker must differ. Core 0.7.0, 596 tests. Waiting for: the three UI URLs, the
+  franchise API URL, the test accounts per actor (separate ones per admin role?), how the
+  franchise panel logs in, what Redis is used for in the API repo.
+- **2026-12-18 (owner): the three panels.** **Admin** = ShipGlobal's own company panel (orders,
+  shipments, bagging, everything internal), with its **own admin API**. **Vendor** and
+  **franchise** panels are for customers. A **franchise** is a vendor who took a ShipGlobal
+  franchise: in the franchise panel he has his own customers, whose orders are placed there. The
+  vendor and franchise panels differ; both are managed from the one admin panel. All three get
+  UI, API and load testing; API endpoints in their own folder like the API repo. Owner answers:
+  a franchise is a separate account ShipGlobal creates for a vendor (own KYC); the owner onboards
+  his customers, does their KYC and places orders for them (customers never log in: data, not
+  actors); the API repo's Partner endpoints are unrelated; phase order left to Claude: chose
+  UI -> API -> load (load needs the API clients). Recorded as **D-57**. Step 1 (decision + docs)
+  done. Owner: endpoints of admin, vendor and franchise in different files, likewise everything
+  per face; then a proper code review. Step 2 done: skeleton + 7 contracts + 3 checks, 12/12
+  planted mistakes caught.
+  Then `/code-review high` of D-56 + D-57: 2 findings, both real, fixed test-first. (1) A typo in
+  a root.yaml account (numeric password, pool without lease, YAML error) printed the password in
+  the ConfigError: now errors give place + problem only, no chained error. (2) No way to allow a
+  staging host a panel redirects to (login / file host): `extra_hosts` (exact, under
+  staging_domain). No finding in the D-57 per-face structure.
+- **2026-12-18 (owner): Redis.** The owner has a staging Redis and wants it to clear the
+  product's cache when many modules run. Added `REDIS_HOST / PORT / PASSWORD / DB / SSL` to
+  `.env.example` (keys only; password redacted like every `*PASSWORD*` key, tested). Open: this
+  is a WRITE to staging Redis (the MySQL rule is read-only), so before any code a decision is
+  needed: which keys (exact prefixes / patterns, never FLUSHALL / FLUSHDB), when (before a
+  module, between modules), staging only, and whether it is shared by other people's runs.
+- **2026-12-18: `/code-review` round 20** (owner: review, then move forward): 5 findings, all
+  real; 3 were one class (root.yaml values printed by error paths: PyYAML's text with an unquoted
+  `*pw`, raw `yaml.safe_load` in tests/conftest and test files, a key below an account), fixed by
+  one safe reader + a check banning other YAML loads. Also: unit tests used the live root.yaml
+  (would break once filled), and `shipglobal.co.in` passed the staging-domain part count.
+- **2026-12-18 (owner): 12-point checklist** put in CLAUDE.md, to check before any work:
+  correct implementation, one function per API endpoint, strict response and DB checks (singleton
+  connection, closed at exit), fail on wrong status / validation, **no known bugs (D-58)**, same
+  coding standards always, business logic apart from API calls, minimal code, queries only in
+  models, enums, no hard-coded values, plan before code. Audit of the current code done; fixes
+  planned (not coded yet).
+- **2026-12-18 (owner): fix the audit gaps + a bug list for developers.** Owner: "once a bug
+  fails make a doc for all the bugs found in UI or API, so developers can get them, and scripts to
+  run those bugs only, module-wise". Done one part at a time, each test-first and proven by
+  undoing it (core 0.8.0):
+  - D-58 built: no known bugs anywhere (status, marker, suite, report sections gone);
+    `pytest.xfail` is reported broken and refused by the architecture tests.
+  - D-59 bug register: every failed test (app bug) kept across runs in `artifacts/bugs/`
+    (`BUGS.md` for developers per module, `register.json`); each run also writes `bugs.md`; open
+    until its test passes, reopened if it fails again; OS lock for writers AND readers (Windows).
+    `python -m sgauto bugs --module <m> [--panel] [--layer ui|api] [--rerun]`. Recording a run
+    is wired by the orchestrator's report stage in Phase 2 (tests do not run through it yet).
+  - Strict API answers: `expect=` required, `HTTPStatus` only; a wrong status =
+    `UnexpectedStatusError` (an app bug, recorded), naming method, endpoint, expected, got.
+  - DB closed at the end of every pytest session (each worker); doctor warns when the DB user
+    has more than SELECT (privilege names only: MariaDB puts the password hash in SHOW GRANTS).
+  - No bare numbers in logic: waits moved to `root.yaml` `defaults.timing_ms`, facts named;
+    architecture check. One function per endpoint: architecture check (empty until Phase 8,
+    proven on planted code). Host guard: exact hosts only, a wildcard is refused.
+  - Found while proving: outcomes given to `RunReport(...)` were not redacted (only `add()`).
+- **2026-12-18: `/code-review` round 22** (owner: review again, fix all): 7 findings, all real.
+  Three were edges of the new bug register (no Windows retry on write, stale tests blocking
+  `--rerun`, typos reading as "no open bugs"); fixed as classes: one shared Windows-safe replace
+  for every writer, filters checked against config. Also: an expected 401 re-logged in, an
+  expired session counted as an app bug, a password like `admin` would blank names, and
+  `retries: 1` in regression / full / nightly broke D-58 (retries now always 0).
+- **2026-12-18: `/code-review` round 21** (owner: fix all it finds): 7 findings, all real. Two
+  were in the new bug register (redacted test ids used as the key collided, and as rerun targets
+  pytest cannot find them): fixed as a class, the register keys on a hash of the real id and
+  keeps a runnable node. Also: a non-JSON API body was "broken" (now an app bug), a gateway
+  outage would have filled the register (502/503/504 now infra), doctor was red with only API
+  URLs, short passwords / logins in URLs could not be redacted (now refused).
 - **Open items for Phase 2 (real staging):** check `find_row` (loaded= per page, paging), toast
   check (one-at-a-time libraries, re-mounts), `show_slide`, `set_date`, the "visible() missing =
   app bug" judgement on ready checks, and the round-7 question (a surely-absent result element =

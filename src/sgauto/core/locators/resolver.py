@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error, Locator, Page
 
 from sgauto.core.config.loader import settings
+from sgauto.core.constants import seconds
 from sgauto.core.errors import ConfigError, LocatorNotFoundError, NotUniqueError, WaitTimeoutError
 from sgauto.core.events import LocatorFallback, bus
 from sgauto.core.locators import strategies
@@ -33,8 +34,7 @@ from sgauto.core.wait import poll_until
 
 log = logging.getLogger(__name__)
 
-_GRACE_S = 1.0  # how long the first strategy gets before a fallback may win
-_POLL_S = 0.1
+_GRACE_SHARE = 4  # the first strategy's head start is at most a quarter of the timeout
 
 
 @dataclass(frozen=True)
@@ -108,7 +108,7 @@ def _attempt(page: Page, fp: Fingerprint, *, enabled: bool, visible: bool, allow
             continue
         if n == 0 or (is_fallback and not allow_fallback):
             continue
-        if enabled and not loc.is_enabled(timeout=1000):
+        if enabled and not loc.is_enabled(timeout=settings().timing.quick_look):
             seen.disabled.append(spec.describe())
             continue
         seen.found = Located(loc, spec, fp, is_fallback)
@@ -176,8 +176,8 @@ def locate(
 
     Raises `LocatorNotFoundError` or `NotUniqueError` (both healable, H3)."""
     _check_filled(fp)
-    timeout = timeout_s if timeout_s is not None else settings().root.defaults.timeouts_ms.action / 1000
-    grace = min(_GRACE_S, timeout / 4)
+    timeout = timeout_s if timeout_s is not None else seconds(settings().root.defaults.timeouts_ms.action)
+    grace = min(seconds(settings().timing.locator_grace), timeout / _GRACE_SHARE)
     start = time.monotonic()
     last = [_Pass()]
 
@@ -190,7 +190,9 @@ def locate(
         return last[0].found
 
     try:
-        found = poll_until(attempt, timeout_s=timeout, interval_s=_POLL_S, message=fp.describe())
+        found = poll_until(
+            attempt, timeout_s=timeout, interval_s=seconds(settings().timing.poll), message=fp.describe()
+        )
     except WaitTimeoutError:
         raise _not_found(fp, last[0], timeout, enabled=enabled) from None
     _after_found(page, found)
@@ -392,7 +394,7 @@ def capture(page: Page, found: Located) -> ElementFingerprint | None:
         return None
     _captured.add(marker)
     try:
-        raw: dict[str, Any] = found.locator.evaluate(_DESCRIBE_JS, timeout=2000)
+        raw: dict[str, Any] = found.locator.evaluate(_DESCRIBE_JS, timeout=settings().timing.scroll)
     except Error:
         return None  # element went away right after the match: nothing to record
     text = {k: redact(str(raw.get(k, ""))) for k in ("name", "label", "text", "near_text")}

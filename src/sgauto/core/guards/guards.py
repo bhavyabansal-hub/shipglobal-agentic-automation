@@ -1,6 +1,6 @@
 """Safety guards. Each one raises SafetyViolationError, which stops the whole run (exit 3).
 
-- host guard: the framework may open only hosts in ALLOWED_HOSTS (staging);
+- host guard: the framework may open only the allowed hosts (root.yaml panels + allowed_hosts, staging);
 - link guard: links typed INTO the app must be staging links too;
 - SQL guard: only one plain SELECT (or WITH ... SELECT) per call (db-access.md layer 3).
 """
@@ -18,23 +18,23 @@ from sgauto.core.errors.errors import SafetyViolationError
 
 
 def _host_matches(host: str, pattern: str) -> bool:
-    """`staging.example.com` matches itself only; `*.example.com` matches any subdomain."""
-    pattern = pattern.lower().strip()
-    if pattern.startswith("*."):
-        return host.endswith(pattern[1:]) and host != pattern[2:]
-    return host == pattern
+    """Exact hosts only (D-56): `staging.example.com` matches itself, never a sub- or parent
+    domain. A wildcard is refused (assert_allowed_host), never read as "any subdomain"."""
+    return host == pattern.lower().strip()
 
 
 def assert_allowed_host(url: str, allowed_hosts: Iterable[str] | None = None) -> str:
     """Return the lower-case host of `url` if it is allowed; otherwise raise.
 
-    `allowed_hosts` defaults to ALLOWED_HOSTS from the settings.
+    `allowed_hosts` defaults to the settings' allowed hosts (root.yaml).
     """
     if allowed_hosts is None:
         allowed_hosts = settings().allowed_hosts
     allowed = [h for h in allowed_hosts if h.strip()]
+    if wild := [h for h in allowed if "*" in h]:
+        raise SafetyViolationError(f"allowed hosts are exact hosts, no wildcard: {', '.join(wild)}")
     if not allowed:
-        raise SafetyViolationError("ALLOWED_HOSTS is empty: refusing to open any host")
+        raise SafetyViolationError("no allowed hosts (no panel URL in config/root.yaml): opening nothing")
     parts = urlsplit(url.strip())
     if parts.scheme not in ("http", "https"):
         raise SafetyViolationError(f"only http(s) URLs may be opened, got scheme '{parts.scheme}'")
@@ -42,7 +42,7 @@ def assert_allowed_host(url: str, allowed_hosts: Iterable[str] | None = None) ->
     if not host:
         raise SafetyViolationError("URL has no host")
     if not any(_host_matches(host, pattern) for pattern in allowed):
-        raise SafetyViolationError(f"host '{host}' is not in ALLOWED_HOSTS")
+        raise SafetyViolationError(f"host '{host}' is not an allowed host (config/root.yaml)")
     return host
 
 

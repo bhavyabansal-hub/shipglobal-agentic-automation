@@ -60,7 +60,7 @@ def test_a_missing_baseline_fails_and_is_never_made_by_itself(
         compare_screenshot(page, "demo.new")
     assert not visual.baseline_path("demo.new").exists()
     assert "demo.new-actual.png" in str(missing.value)  # the screenshot to look at
-    # never an AssertionError: `assert result.ok` would turn it into "app wrong" / a known bug
+    # never an AssertionError: `assert result.ok` would turn it into "app wrong"
     assert classify(missing.value)[0] is ResultStatus.BROKEN
 
 

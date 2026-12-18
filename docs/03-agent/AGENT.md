@@ -12,7 +12,7 @@
 
 The agent works **over** our Python + Playwright framework. It:
 1. **Pilots** runs: heals broken locators and recovers wrong page states inside a running test.
-2. **Judges** failures: test broke, real app bug, known bug, or needs a human.
+2. **Judges** failures: test broke, real app bug, or needs a human (no known bugs, D-58).
 3. **Asks** a human when stuck, then continues.
 4. **Learns** from every run (memory) and proposes permanent locator fixes.
 5. **Explores** pages and flows for conditions our tests don't cover.
@@ -25,7 +25,7 @@ Tests never need the agent. With the agent off, `python -m sgauto run` runs ever
 
 ## 2. Golden rules (every mode)
 
-1. **Staging only.** The agent's browsers open only hosts in `ALLOWED_HOSTS`. Any other host →
+1. **Staging only.** The agent's browsers open only the allowed hosts (`root.yaml`, D-56). Any other host →
    the whole run stops.
 2. **Never hide a real bug.** If the app differs from the step result, the business rule
    (oracle), the expected text or the DB, it is a **bug report**, never a heal.
@@ -68,7 +68,7 @@ Tests never need the agent. With the agent off, `python -m sgauto run` runs ever
 | Answer `USE_CANDIDATE` or `RECOVERED_RETRY` for a failed step **result** | A failed result is a bug or a question, never a heal |
 | Add `skip`, `xfail`, retries or longer timeouts to make something green | Hides problems |
 | Use recovery skills that change data; call `IRREVERSIBLE` skills on its own | Recovery must not have side effects |
-| Use an interaction listed as dangerous in a module's known bugs (e.g. Escape in a dialog that loses data) | `domain/constants/<module>/known_bugs.py` |
+| Use an interaction listed as dangerous for a module (e.g. Escape in a dialog that loses data) | `domain/constants/<module>/dangers.py` |
 | Act on data it did not create | Parallel safety; other people's work |
 | Send real payments, real personal data, non-staging links | Staging test data only |
 | Merge PRs, push to `main`, move drafts into `tests/` | Humans decide |
@@ -118,7 +118,7 @@ Hitting a limit → stop that task, report what was done and what is left. Never
 ## 8. Inputs the agent reads (its knowledge)
 
 `CLAUDE.md` · `docs/02-architecture/ARCHITECTURE.md` · this folder · `docs/04-modules/<module>.md`
-(business rules) · `docs/05-testing/known-bugs.md` + `domain/constants/<module>/known_bugs.py` ·
+(business rules) · `docs/05-testing/bug-register.md` (open bugs: `artifacts/bugs/BUGS.md`) + `domain/constants/<module>/dangers.py` ·
 `domain/oracles/` · `domain/routes/` · `*_locators.py` · `knowledge/` page maps · memory ·
 drift log · latest results and traces.
 

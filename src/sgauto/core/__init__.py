@@ -31,10 +31,19 @@ from sgauto.core.browser import (
     SessionManager,
     sessions,
 )
-from sgauto.core.config import RESERVED_MARKERS, Settings, init_settings, load_suite, reset_settings, settings
+from sgauto.core.config import (
+    RESERVED_MARKERS,
+    Settings,
+    init_settings,
+    load_suite,
+    read_yaml,
+    reset_settings,
+    settings,
+)
 from sgauto.core.constants import (
     Browser,
     BrowserMode,
+    BugStatus,
     Confidence,
     Effect,
     ErrorCategory,
@@ -42,6 +51,7 @@ from sgauto.core.constants import (
     Level,
     ResultStatus,
     StrategyKind,
+    TestLayer,
 )
 from sgauto.core.db import Database, DbModel, Row, close_database, database
 from sgauto.core.errors import (
@@ -61,6 +71,8 @@ from sgauto.core.errors import (
     SessionExpiredError,
     SgautoError,
     StepSkippedByHuman,
+    UnexpectedBodyError,
+    UnexpectedStatusError,
     WaitTimeoutError,
 )
 from sgauto.core.events import (
@@ -98,7 +110,7 @@ from sgauto.core.locators import (
     smart_locator,
 )
 from sgauto.core.observe import BrowserEvent, Observation, Observer, add_secret, observer_for, redact
-from sgauto.core.reporting import RunReport, TestOutcome, bug_report, classify, outcome
+from sgauto.core.reporting import Bug, BugRegister, RunReport, TestOutcome, bug_report, classify, outcome
 from sgauto.core.skills import SkillSpec, skills
 from sgauto.core.state import (
     Checkpoint,
@@ -134,7 +146,7 @@ from sgauto.core.steps import (
 from sgauto.core.visual import VisualResult, compare_screenshot
 from sgauto.core.wait import next_cron_slot, poll_until, wait_for_cron
 
-__version__ = "0.6.18"
+__version__ = "0.8.0"
 
 __all__ = [
     "RESERVED_MARKERS",
@@ -154,6 +166,9 @@ __all__ = [
     "Browser",
     "BrowserEvent",
     "BrowserMode",
+    "Bug",
+    "BugRegister",
+    "BugStatus",
     "Check",
     "CheckFn",
     "CheckResult",
@@ -221,12 +236,15 @@ __all__ = [
     "StepStarted",
     "StrategyKind",
     "TestFinished",
+    "TestLayer",
     "TestOutcome",
     "TestStarted",
     "Trouble",
     "TroubleKind",
     "TroubleRaised",
     "TroubleResolved",
+    "UnexpectedBodyError",
+    "UnexpectedStatusError",
     "VisualResult",
     "WaitTimeoutError",
     "add_secret",
@@ -260,6 +278,7 @@ __all__ = [
     "on_page",
     "outcome",
     "poll_until",
+    "read_yaml",
     "redact",
     "register_route",
     "register_strategy",

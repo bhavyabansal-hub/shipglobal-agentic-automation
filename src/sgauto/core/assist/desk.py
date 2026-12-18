@@ -33,12 +33,15 @@ from sgauto.core.assist.types import (
     Trouble,
     TroubleKind,
 )
+from sgauto.core.config.loader import settings
 from sgauto.core.constants import Level
 from sgauto.core.errors import AppBehaviourError, SafetyViolationError, SgautoError, StepSkippedByHuman
 from sgauto.core.events import HealRejected, StepHealed, TroubleRaised, TroubleResolved, bus
 from sgauto.core.observe import observer_for, redact
 from sgauto.core.skills import skills
 from sgauto.core.state import artifacts_dir, run_id, run_state
+
+_MAX_FILE_NAME = 80  # characters of a test id kept in a screenshot's file name
 
 log = logging.getLogger(__name__)
 
@@ -108,9 +111,9 @@ def _evidence(page: Page | None, n: int, test_id: str | None) -> EvidenceRefs:
     try:
         folder = artifacts_dir() / "troubles"
         folder.mkdir(exist_ok=True)
-        name = "".join(c if c.isalnum() else "_" for c in (test_id or "no-test"))[-80:]
+        name = "".join(c if c.isalnum() else "_" for c in (test_id or "no-test"))[-_MAX_FILE_NAME:]
         shot = folder / f"{name}-{n}.png"
-        page.screenshot(path=str(shot), timeout=5000)
+        page.screenshot(path=str(shot), timeout=settings().timing.capture)
     except Error:
         shot = None
     observer = observer_for(page)

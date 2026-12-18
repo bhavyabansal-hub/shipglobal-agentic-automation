@@ -6,13 +6,26 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable, Iterator
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from sgauto.core import BearerAuth, HttpClient, HttpError, SafetyViolationError, init_settings
-from sgauto.core.errors import ConfigError
+from sgauto.core import (
+    BearerAuth,
+    ConfigError,
+    ErrorCategory,
+    HttpClient,
+    HttpError,
+    ResultStatus,
+    SafetyViolationError,
+    SessionExpiredError,
+    UnexpectedBodyError,
+    UnexpectedStatusError,
+    classify,
+    init_settings,
+)
 
 TOKENS = {"current": "tok-1"}
 
@@ -48,6 +61,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(302, {}, {"Location": f"http://{self.path[5:]}:{port}/echo-auth"})
         if self.path == "/boom":
             return self._send(500, {"error": "server exploded"})
+        if self.path == "/old-session":  # an API whose session ended sends the browser login page
+            port = self.server.server_address[1]
+            return self._send(302, {}, {"Location": f"http://127.0.0.1:{port}/html"})
+        if self.path == "/down":  # the staging gateway, not the app
+            return self._send(503, {"error": "upstream unavailable"})
+        if self.path == "/html":  # 200, but an HTML error page instead of JSON
+            data = b"<html><body>Whoops, something went wrong</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return None
         return self._send(404, {})
 
     def do_POST(self) -> None:
@@ -75,21 +100,22 @@ def server() -> Iterator[str]:
 
 
 @pytest.fixture(autouse=True)
-def _staging(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
-    init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\nADMIN_PASSWORD=Sup3r-Secret-Pw\n"), root_dir=repo_copy)
+def _staging(repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path]) -> None:
+    stage(apis={"admin": "http://127.0.0.1"})
+    init_settings(env_file("ADMIN_PASSWORD=Sup3r-Secret-Pw\n"), root_dir=repo_copy)
 
 
 def _login(client: HttpClient) -> str:
-    token: str = client.post("/login", json={"password": "Sup3r-Secret-Pw"}, auth=False, expect=200).json()[
-        "token"
-    ]
+    token: str = client.post(
+        "/login", json={"password": "Sup3r-Secret-Pw"}, auth=False, expect=HTTPStatus.OK
+    ).json()["token"]
     return token
 
 
 def test_json_calls_with_login_and_expected_status(server: str) -> None:
     client = HttpClient(server, auth=BearerAuth(_login))
-    assert client.get("/orders", params={"page": 2}, expect=200).json()["path"] == "/orders?page=2"
-    assert client.post("/orders", json={"n": 3}, expect=201).json() == {"got": {"n": 3}}
+    assert client.get("/orders", params={"page": 2}, expect=HTTPStatus.OK).json()["path"] == "/orders?page=2"
+    assert client.post("/orders", json={"n": 3}, expect=HTTPStatus.CREATED).json() == {"got": {"n": 3}}
 
 
 def test_an_expired_token_is_refreshed_once(server: str) -> None:
@@ -100,20 +126,41 @@ def test_an_expired_token_is_refreshed_once(server: str) -> None:
         return _login(client)
 
     client = HttpClient(server, auth=BearerAuth(login))
-    client.get("/orders", expect=200)
+    client.get("/orders", expect=HTTPStatus.OK)
     TOKENS["current"] = "tok-2"  # the server expired the old token
     try:
-        client.get("/orders", expect=200)
+        client.get("/orders", expect=HTTPStatus.OK)
     finally:
         TOKENS["current"] = "tok-1"
     assert len(logins) == 2  # first login + one refresh after the 401
 
 
-def test_an_unexpected_status_is_an_infra_error(server: str) -> None:
+def test_a_wrong_status_fails_the_test_as_an_app_bug(server: str) -> None:
+    """Checklist 3-4: every call says what status it expects; any other is the APP being wrong
+    (failed, recorded in the bug register), with method, endpoint, expected and actual."""
     client = HttpClient(server)
-    with pytest.raises(HttpError, match=r"expected \[200\], got 500: .*server exploded"):
-        client.get("/boom", expect=200)
-    assert client.get("/boom").status == 500  # without expect= the caller decides
+    with pytest.raises(UnexpectedStatusError) as wrong:
+        client.get("/boom", expect=HTTPStatus.OK)
+    message = str(wrong.value)
+    assert message.startswith("GET 127.0.0.1/boom: expected 200 OK, got 500 Internal Server Error")
+    assert "server exploded" in message  # the body says why
+    assert classify(wrong.value) == (ResultStatus.FAILED, ErrorCategory.APP_BUG)
+    assert client.get("/boom", expect=HTTPStatus.INTERNAL_SERVER_ERROR).status == 500  # a negative test
+    with pytest.raises(UnexpectedStatusError, match=r"expected 200 OK or 201 Created, got 500"):
+        client.get("/boom", expect=(HTTPStatus.OK, HTTPStatus.CREATED))
+
+
+def test_every_call_says_which_status_it_expects_as_an_enum(server: str) -> None:
+    client = HttpClient(server)
+    with pytest.raises(TypeError):
+        client.get("/orders")  # type: ignore[call-arg]
+    with pytest.raises(ConfigError, match=r"HTTPStatus"):
+        client.get("/orders", expect=200)  # type: ignore[arg-type]
+    with pytest.raises(ConfigError, match=r"HTTPStatus"):
+        client.get("/orders", expect=[HTTPStatus.OK, 201])  # type: ignore[list-item]
+    with pytest.raises(ConfigError, match="at least one"):
+        client.get("/orders", expect=[])
+    assert not client.exchanges  # refused before any call went out
 
 
 def test_never_leaves_staging_not_even_by_redirect(server: str) -> None:
@@ -121,14 +168,14 @@ def test_never_leaves_staging_not_even_by_redirect(server: str) -> None:
         HttpClient("https://evil.example.com")
     client = HttpClient(server)
     with pytest.raises(SafetyViolationError, match="localhost"):
-        client.get("/away")  # 302 to a host that is not allowed
+        client.get("/away", expect=HTTPStatus.OK)  # 302 to a host that is not allowed
     with pytest.raises(ConfigError):
-        client.get("https://evil.example.com/x")  # paths only, never a full URL
+        client.get("https://evil.example.com/x", expect=HTTPStatus.OK)  # paths only, never a full URL
 
 
 def test_captures_keep_no_secrets_and_no_headers(server: str) -> None:
     client = HttpClient(server, auth=BearerAuth(_login))
-    client.get("/orders?email=a.person@example.com", expect=200)
+    client.get("/orders?email=a.person@example.com", expect=HTTPStatus.OK)
     kept = " ".join(f"{e.path} {e.request_body} {e.response_body}" for e in client.exchanges)
     assert "Sup3r-Secret-Pw" not in kept and "tok-1" not in kept  # password and token redacted
     assert "a.person@example.com" not in kept  # query strings are not kept
@@ -137,9 +184,10 @@ def test_captures_keep_no_secrets_and_no_headers(server: str) -> None:
 
 def test_no_answer_is_an_http_error() -> None:
     client = HttpClient("http://127.0.0.1:9", timeout_s=2)  # nothing listens on port 9
-    with pytest.raises(HttpError, match="no answer"):
-        client.get("/orders")
+    with pytest.raises(HttpError, match="no answer") as failed:
+        client.get("/orders", expect=HTTPStatus.OK)
     assert client.exchanges[-1].status is None
+    assert classify(failed.value) == (ResultStatus.BROKEN, ErrorCategory.INFRA)  # ours, not the app
 
 
 def test_secret_fields_are_never_kept_whatever_their_name_type_or_depth(server: str) -> None:
@@ -147,6 +195,7 @@ def test_secret_fields_are_never_kept_whatever_their_name_type_or_depth(server: 
     client.post(
         "/session",
         json={"user": "ops", "x-api-key": "k-123", "pin": 1234, "nested": [{"refresh_token": "r"}]},
+        expect=HTTPStatus.OK,
     )
     seen = client.exchanges[-1]
     kept = seen.request_body + seen.response_body
@@ -167,28 +216,40 @@ def test_non_json_bodies_are_cleaned_field_by_field() -> None:
 
 
 def test_allowed_hosts_can_narrow_the_guard_never_widen_it(server: str) -> None:
-    HttpClient(server, allowed_hosts=["127.0.0.1"])  # one of ALLOWED_HOSTS: fine
-    with pytest.raises(SafetyViolationError, match="not in ALLOWED_HOSTS"):
+    HttpClient(server, allowed_hosts=["127.0.0.1"])  # one of the allowed hosts: fine
+    with pytest.raises(SafetyViolationError, match="hosts not allowed"):
         HttpClient("https://api.prod.example.com", allowed_hosts=["api.prod.example.com"])
 
 
-def test_narrowing_understands_wildcards_and_case(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
-    init_settings(env_file("ALLOWED_HOSTS=*.stg.example.com,127.0.0.1\n"), root_dir=repo_copy)
+def test_narrowing_understands_case_and_never_takes_a_wildcard(
+    repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path]
+) -> None:
+    """Allowed hosts are exactly the panel and API hosts of root.yaml (D-56): no wildcards."""
+    stage(
+        domain="stg.example.com",
+        apis={"admin": "https://api.stg.example.com", "vendor": "https://eu.orders.stg.example.com"},
+    )
+    init_settings(env_file(""), root_dir=repo_copy)
     for base, fine in (
         ("https://api.stg.example.com", ["API.stg.example.com"]),
-        ("https://eu.orders.stg.example.com", ["*.orders.stg.example.com"]),
-        ("https://api.stg.example.com", ["*.stg.example.com", "127.0.0.1"]),
+        ("https://eu.orders.stg.example.com", ["eu.orders.stg.example.com", "api.stg.example.com"]),
     ):
         HttpClient(base, allowed_hosts=fine)
     with pytest.raises(SafetyViolationError):  # narrowed: the base itself is now outside
-        HttpClient("https://api.stg.example.com", allowed_hosts=["*.orders.stg.example.com"])
-    for wider in (["*.example.com"], ["stg.example.com"], ["api.prod.example.com"], []):
+        HttpClient("https://api.stg.example.com", allowed_hosts=["eu.orders.stg.example.com"])
+    for wider in (
+        ["*.orders.stg.example.com"],
+        ["*.example.com"],
+        ["stg.example.com"],
+        ["api.prod.example.com"],
+        [],
+    ):
         with pytest.raises(SafetyViolationError):
             HttpClient("https://api.stg.example.com", allowed_hosts=wider)
 
 
 def test_keeping_no_captures_still_returns_answers(server: str) -> None:
-    response = HttpClient(server, keep=0).get("/boom")  # 500, no expect=: returned as is
+    response = HttpClient(server, keep=0).get("/boom", expect=HTTPStatus.INTERNAL_SERVER_ERROR)
     assert response.status == 500 and response.elapsed_ms >= 0
 
 
@@ -234,11 +295,11 @@ def test_secret_field_names(name: str, secret: bool) -> None:
 
 def test_the_login_token_is_never_kept_whatever_its_field_name(server: str) -> None:
     def login(client: HttpClient) -> str:
-        token: str = client.post("/login-data", json={}, auth=False, expect=200).json()["data"]
+        token: str = client.post("/login-data", json={}, auth=False, expect=HTTPStatus.OK).json()["data"]
         return token
 
     client = HttpClient(server, auth=BearerAuth(login))
-    client.get("/orders", expect=200)
+    client.get("/orders", expect=HTTPStatus.OK)
     kept = "".join(e.request_body + e.response_body for e in client.exchanges)
     assert TOKENS["current"] not in kept  # also not in the login answer captured BEFORE it was known
 
@@ -250,7 +311,7 @@ def test_a_token_cut_short_in_a_kept_body_leaves_no_piece(server: str) -> None:
     """The kept body is cut at 2000 characters, inside the token: forgetting the token later
     must also remove the piece of it left at the cut."""
     client = HttpClient(server)
-    token = client.post("/login-long", json={}, expect=200).json()["data"]
+    token = client.post("/login-long", json={}, expect=HTTPStatus.OK).json()["data"]
     assert client.exchanges[-1].response_body.endswith(token[:8])  # the piece is really there
     client.forget_secret(token)
     kept = client.exchanges[-1].response_body
@@ -288,24 +349,73 @@ def test_paths_with_a_secret_are_redacted_in_calls_and_errors(server: str) -> No
     account = "vendor.path@acme-test.com"
     assert add_secret(account)
     client = HttpClient(server)
-    with pytest.raises(HttpError) as failed:
-        client.get(f"/vendors/{account}", expect=200)  # 404
+    with pytest.raises(UnexpectedStatusError) as failed:
+        client.get(f"/vendors/{account}", expect=HTTPStatus.OK)  # 404
     assert account not in str(failed.value)
     assert account not in client.exchanges[-1].path
     token = "late-token-7f3a9c"
-    client.get(f"/verify/{token}")  # kept before anyone knew it was a secret
+    with pytest.raises(UnexpectedStatusError):  # 404, kept before anyone knew it was a secret
+        client.get(f"/verify/{token}", expect=HTTPStatus.OK)
     client.forget_secret(token)
     assert token not in client.exchanges[-1].path
 
 
 def test_a_redirect_to_another_host_never_carries_the_login(
-    server: str, repo_copy: Path, env_file: Callable[[str], Path]
+    server: str, repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path]
 ) -> None:
-    init_settings(
-        env_file("ALLOWED_HOSTS=127.0.0.1,localhost\nADMIN_PASSWORD=Sup3r-Secret-Pw\n"), root_dir=repo_copy
-    )
+    stage(apis={"admin": "http://127.0.0.1", "vendor": "http://localhost"})
+    init_settings(env_file("ADMIN_PASSWORD=Sup3r-Secret-Pw\n"), root_dir=repo_copy)
     client = HttpClient(server, auth=BearerAuth(_login), headers={"Cookie": "sid=abc", "X-Api-Key": "k-123"})
-    same = client.get("/hop/127.0.0.1", expect=200).json()
+    same = client.get("/hop/127.0.0.1", expect=HTTPStatus.OK).json()
     assert same["auth"] == "Bearer tok-1" and same["key"] == "k-123"  # same host: still logged in
-    other = client.get("/hop/localhost", expect=200).json()
+    other = client.get("/hop/localhost", expect=HTTPStatus.OK).json()
     assert other == {"auth": None, "cookie": None, "key": None}  # no login header of any name
+
+
+def test_a_body_that_is_not_json_is_the_app_being_wrong(server: str) -> None:
+    """Checklist 3-4: an expected status with a broken body still fails as an app bug (recorded),
+    never as 'the test broke'."""
+    response = HttpClient(server).get("/html", expect=HTTPStatus.OK)
+    with pytest.raises(UnexpectedBodyError, match="not JSON") as wrong:
+        response.json()
+    assert classify(wrong.value) == (ResultStatus.FAILED, ErrorCategory.APP_BUG)
+
+
+def test_a_staging_gateway_outage_is_infra_never_a_flood_of_app_bugs(server: str) -> None:
+    """502 / 503 / 504 come from the staging gateway when the app is not reachable: broken (no
+    bug recorded), unless the test expects exactly that status."""
+    client = HttpClient(server)
+    with pytest.raises(HttpError, match=r"503 Service Unavailable") as down:
+        client.get("/down", expect=HTTPStatus.OK)
+    assert not isinstance(down.value, UnexpectedStatusError)
+    assert classify(down.value) == (ResultStatus.BROKEN, ErrorCategory.INFRA)
+    assert client.get("/down", expect=HTTPStatus.SERVICE_UNAVAILABLE).status == 503
+    with pytest.raises(UnexpectedStatusError):  # a 500 is still the app's own answer
+        client.get("/boom", expect=HTTPStatus.OK)
+
+
+def test_a_call_that_expects_401_is_never_logged_in_again(server: str) -> None:
+    """A negative test ("a refused token gets 401"): the 401 IS the answer. No refresh, no second
+    call, else the test sees 200 and records a false bug."""
+    logins: list[int] = []
+
+    def login(client: HttpClient) -> str:
+        logins.append(1)
+        return _login(client)
+
+    client = HttpClient(server, auth=BearerAuth(login))
+    client.get("/orders", expect=HTTPStatus.OK)
+    TOKENS["current"] = "tok-2"  # the server refuses the old token
+    try:
+        assert client.get("/orders", expect=HTTPStatus.UNAUTHORIZED).status == 401
+    finally:
+        TOKENS["current"] = "tok-1"
+    assert len(logins) == 1  # never logged in again
+
+
+def test_a_redirect_to_a_login_page_is_our_session_not_an_app_bug(server: str) -> None:
+    """An expired API session redirected to an HTML login page: our session, not the app's body."""
+    response = HttpClient(server).get("/old-session", expect=HTTPStatus.OK)
+    with pytest.raises(SessionExpiredError, match="redirected") as ended:
+        response.json()
+    assert classify(ended.value) == (ResultStatus.BROKEN, ErrorCategory.INFRA)

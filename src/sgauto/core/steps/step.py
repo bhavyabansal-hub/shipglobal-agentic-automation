@@ -39,7 +39,7 @@ from sgauto.core.assist import (
     step_scope,
 )
 from sgauto.core.config.loader import settings
-from sgauto.core.constants import Effect
+from sgauto.core.constants import Effect, ms, seconds
 from sgauto.core.errors import (
     ActionNotVerifiedError,
     ConfigError,
@@ -55,6 +55,7 @@ from sgauto.core.state import checkpoint, run_id
 from sgauto.core.steps.checks import Check, CheckResult, on_page
 from sgauto.core.wait import poll_until
 
+_EVENT_MESSAGE_MAX = 500  # a failed step's message on the event bus
 P = ParamSpec("P")
 R = TypeVar("R")
 
@@ -173,9 +174,6 @@ def _resolve(
     return built
 
 
-_GRACE_S = 2.0  # how long a look that could not tell at the deadline may take to become sure
-
-
 def _poll(check: Check, page: Page, timeout_s: float) -> CheckResult:
     """Poll until ok; return the last result. When the last look at the deadline could not tell
     (a re-render), look a moment longer for a sure answer. An earlier sure answer is never used:
@@ -191,10 +189,17 @@ def _poll(check: Check, page: Page, timeout_s: float) -> CheckResult:
         return not last[0].unknown
 
     with contextlib.suppress(WaitTimeoutError):
-        poll_until(attempt, timeout_s=timeout_s, interval_s=0.2, message=check.describe())
+        poll_until(
+            attempt, timeout_s=timeout_s, interval_s=seconds(settings().timing.poll), message=check.describe()
+        )
     if last[0].unknown:
         with contextlib.suppress(WaitTimeoutError):
-            poll_until(sure, timeout_s=_GRACE_S, interval_s=0.2, message=check.describe())
+            poll_until(
+                sure,
+                timeout_s=seconds(settings().timing.result_grace),
+                interval_s=seconds(settings().timing.poll),
+                message=check.describe(),
+            )
     return last[0]
 
 
@@ -219,18 +224,20 @@ def _run[R](fn: StepFunction[Any, R], owner: Any, args: tuple[Any, ...], kwargs:
     with step_scope(info, actor):
         try:
             if needs is not None:
-                _ensure_needs(needs, page, info, timeouts.action / 1000)
+                _ensure_needs(needs, page, info, seconds(timeouts.action))
             try:
                 result.before_action(page)  # an old toast on screen never proves this step
                 value = fn.fn(owner, *args, **kwargs)
-                _ensure_result(result, page, info, fn.spec.timeout_s or timeouts.navigation / 1000)
+                _ensure_result(result, page, info, fn.spec.timeout_s or seconds(timeouts.navigation))
             finally:
                 result.after_action(page)  # judged: a shared check starts clean next time
         except Exception as exc:  # every failure ends the step in the report, not only ours
             code = exc.code if isinstance(exc, SgautoError) else type(exc).__name__
-            bus().publish(StepFailed(**common, error_code=code, message=redact(str(exc))[:500]))
+            bus().publish(
+                StepFailed(**common, error_code=code, message=redact(str(exc))[:_EVENT_MESSAGE_MAX])
+            )
             raise
-    bus().publish(StepPassed(**common, duration_ms=int((time.monotonic() - started) * 1000)))
+    bus().publish(StepPassed(**common, duration_ms=int(ms(time.monotonic() - started))))
     if track.test_id:
         checkpoint(track.test_id, fn.spec.does)
     return value

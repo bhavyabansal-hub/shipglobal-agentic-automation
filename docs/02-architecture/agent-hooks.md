@@ -255,7 +255,7 @@ page against signatures; types (`Route`, `PageSignature`) live in `core.base`.
 
 Built (core 0.5.0, `core/base`): `Route(name, panel, module, path, ready=, signature=)`,
 `register_route()`, `match_route(url)` (fixed text beats a parameter). A route matches the path
-after the panel's own base path (the panel's URL from `root.yaml` `panels`, D-54, e.g. `ADMIN_URL`). The observer fills
+after the panel's own base path (the panel's URL from `root.yaml` `panels`, D-54 / D-56). The observer fills
 `Observation.route` from the registered routes.
 
 ## H8. Run state and checkpoints

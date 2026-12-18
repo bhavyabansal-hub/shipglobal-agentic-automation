@@ -1,6 +1,6 @@
 name: smoke
 include_markers: [smoke]
-exclude_markers: [known_bug]
+exclude_markers: []
 browsers: [chromium]
 workers: 2
 retries: 0

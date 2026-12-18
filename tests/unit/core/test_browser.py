@@ -70,20 +70,22 @@ def app() -> Iterator[int]:
 
 
 @pytest.fixture
-def manager(
-    app: int, repo_copy: Path, env_file: Callable[[str], Path], shared_browser: PwBrowser
+def manager(  # noqa: PLR0917 (pytest fixtures)
+    app: int,
+    repo_copy: Path,
+    env_file: Callable[[str], Path],
+    stage: Callable[..., Path],
+    actors: Callable[..., Path],
+    shared_browser: PwBrowser,
 ) -> Iterator[SessionManager]:
     base = f"http://127.0.0.1:{app}"
-    init_settings(
-        env_file(
-            f"ADMIN_URL={base}/admin/\nVENDOR_URL={base}/vendor/\nALLOWED_HOSTS=127.0.0.1\n"
-            "ADMIN_USER=admin.person@example.com\nADMIN_PASSWORD=admin-pw-123\n"
-            "APPROVER_USER=approver.person@example.com\nAPPROVER_PASSWORD=appr-pw-123\n"
-            "VENDOR_USERS=vendor.one@example.com,vendor.two@example.com\nVENDOR_PASSWORD=vend-pw-123\n"
-            "SG_RUN_ID=test-run-001\n"
-        ),
-        root_dir=repo_copy,
+    stage(panels={"admin": f"{base}/admin/", "vendor": f"{base}/vendor/"})
+    actors(
+        admin=[("admin.person@example.com", "admin-pw-123")],
+        approver=[("approver.person@example.com", "appr-pw-123")],
+        vendor=[("vendor.one@example.com", "vend-pw-123"), ("vendor.two@example.com", "vend-pw-123")],
     )
+    init_settings(env_file("SG_RUN_ID=test-run-001\n"), root_dir=repo_copy)
     m = SessionManager(browser=shared_browser)
     yield m
     m.close()
@@ -92,8 +94,12 @@ def manager(
 logins: list[str] = []
 
 
+login_pages: list[str] = []
+
+
 def login(page: Page, account: Account) -> None:
     logins.append(account.user)
+    login_pages.append(page.url)
     page.get_by_label("User").fill(account.user)
     page.get_by_label("Password").fill(account.password.get_secret_value())
     page.get_by_role("button", name="Sign in").click()
@@ -106,6 +112,7 @@ def is_logged_in(page: Page) -> bool:
 
 
 def open_actor(m: SessionManager, name: str, **kw: object) -> BaseActor:
+    kw.setdefault("login_path", "/login")
     return BaseActor(m.open(name, login=login, is_logged_in=is_logged_in, **kw))  # type: ignore[arg-type]
 
 
@@ -131,6 +138,14 @@ def test_saved_login_is_reused_until_it_is_too_old(manager: SessionManager, repo
     assert len(logins) == 2  # too old: logged in again
 
 
+def test_the_login_page_comes_from_the_module_not_from_config(manager: SessionManager) -> None:
+    """D-56: no login_route in root.yaml; the module's code says where its login page is
+    (domain/routes/<module>.py), so every panel and its routes live in one place."""
+    login_pages.clear()
+    open_actor(manager, "vendor", login_path="/auth/login").close()
+    assert login_pages and login_pages[0].endswith("/vendor/auth/login")
+
+
 def test_saved_login_file_name_has_no_personal_data(manager: SessionManager, repo_copy: Path) -> None:
     open_actor(manager, "admin").close()
     names = [p.name for p in (repo_copy / ".auth").rglob("*.json")]
@@ -139,7 +154,9 @@ def test_saved_login_file_name_has_no_personal_data(manager: SessionManager, rep
 
 def test_a_login_that_does_not_work_fails_clearly(manager: SessionManager) -> None:
     with pytest.raises(SessionExpiredError, match="login failed for actor 'admin'"):
-        manager.open("admin", login=lambda page, account: None, is_logged_in=is_logged_in)
+        manager.open(
+            "admin", login=lambda page, account: None, is_logged_in=is_logged_in, login_path="/login"
+        )
 
 
 def test_the_session_manager_starts_its_own_browser_when_none_is_given(manager: SessionManager) -> None:
@@ -161,7 +178,7 @@ def test_the_session_manager_starts_its_own_browser_when_none_is_given(manager: 
 
 def test_unknown_actor_or_missing_url(manager: SessionManager) -> None:
     with pytest.raises(ConfigError, match="unknown actor 'boss'"):
-        manager.open("boss", login=login, is_logged_in=is_logged_in)
+        manager.open("boss", login=login, is_logged_in=is_logged_in, login_path="/login")
 
 
 # --- vendor account pool ------------------------------------------------------------------------
@@ -176,7 +193,7 @@ def test_vendors_get_different_accounts_and_give_them_back(manager: SessionManag
 
 
 def test_pool_waits_then_fails_clearly_when_all_accounts_are_busy(tmp_path: Path) -> None:
-    pool = AccountPool([Account("a@x.com", "pw")], tmp_path, wait_s=0.6)  # type: ignore[arg-type]
+    pool = AccountPool([Account("a@x.com", "pw")], tmp_path, wait_s=0.6, poll_s=0.05)  # type: ignore[arg-type]
     with pool.lease(), pytest.raises(PreconditionError, match="no free account among 1"):
         pool.acquire()
 
@@ -187,7 +204,7 @@ def test_lock_of_a_crashed_process_is_free_again(tmp_path: Path) -> None:
     crash = (
         "import os, sys; from pathlib import Path; from pydantic import SecretStr;"
         "from sgauto.core.browser.accounts import Account, AccountPool;"
-        f"p = AccountPool([Account('a@x.com', SecretStr('pw'))], Path(r'{tmp_path}'), wait_s=1);"
+        f"p = AccountPool([Account('a@x.com', SecretStr('pw'))], Path(r'{tmp_path}'), wait_s=1, poll_s=0.05);"
         "p.acquire(); print('held', flush=True); sys.stdin.readline(); os._exit(1)"
     )
     holder = subprocess.Popen(
@@ -195,12 +212,12 @@ def test_lock_of_a_crashed_process_is_free_again(tmp_path: Path) -> None:
     )
     try:
         assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
-        pool = AccountPool([account], tmp_path, wait_s=0.6)
+        pool = AccountPool([account], tmp_path, wait_s=0.6, poll_s=0.05)
         with pytest.raises(PreconditionError):
             pool.acquire()  # really held by the other process
         holder.stdin.close()  # type: ignore[union-attr]  # the other process "crashes"
         holder.wait(timeout=30)
-        pool2 = AccountPool([account], tmp_path, wait_s=5)
+        pool2 = AccountPool([account], tmp_path, wait_s=5, poll_s=0.05)
         assert pool2.acquire() == account
         pool2.release_all()
     finally:
@@ -209,7 +226,10 @@ def test_lock_of_a_crashed_process_is_free_again(tmp_path: Path) -> None:
 
 def test_two_pools_on_the_same_folder_never_share_an_account(tmp_path: Path) -> None:
     accounts = [Account("a@x.com", "pw"), Account("b@x.com", "pw")]  # type: ignore[arg-type]
-    first, second = AccountPool(accounts, tmp_path, wait_s=0.6), AccountPool(accounts, tmp_path, wait_s=0.6)
+    first, second = (
+        AccountPool(accounts, tmp_path, wait_s=0.6, poll_s=0.05),
+        AccountPool(accounts, tmp_path, wait_s=0.6, poll_s=0.05),
+    )
     taken = {first.acquire(), second.acquire()}
     assert len(taken) == 2
     with pytest.raises(PreconditionError):
@@ -219,14 +239,20 @@ def test_two_pools_on_the_same_folder_never_share_an_account(tmp_path: Path) -> 
 
 
 def test_jenkins_shards_get_separate_vendor_accounts(
-    manager: SessionManager, repo_copy: Path, env_file: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+    manager: SessionManager,
+    repo_copy: Path,
+    env_file: Callable[[str], Path],
+    actors: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("SG_SHARD", "2/2")
-    s = init_settings(
-        env_file("VENDOR_USERS=v1@x.com,v2@x.com,v3@x.com,v4@x.com\nVENDOR_PASSWORD=pw12\n"),
-        root_dir=repo_copy,
-    )
+    actors(vendor=[(f"v{i}@x.com", "pw12") for i in range(1, 5)])
+    s = init_settings(env_file(""), root_dir=repo_copy)
     assert [a.user for a in accounts_for("vendor", s)] == ["v2@x.com", "v4@x.com"]
+    monkeypatch.setenv("SG_SHARD", "3/3")
+    actors(vendor=[("v1@x.com", "pw12"), ("v2@x.com", "pw12")])
+    with pytest.raises(ConfigError, match="no account for shard 3/3"):
+        accounts_for("vendor", init_settings(env_file(""), root_dir=repo_copy))
 
 
 def test_account_name_is_never_printed(manager: SessionManager) -> None:
@@ -300,8 +326,10 @@ def test_ready_check_runs_also_when_the_saved_login_is_reused(manager: SessionMa
         calls.append(page.url)
         return True
 
-    manager.open("admin", login=login, is_logged_in=is_logged_in, ready=ready).close()
-    manager.open("admin", login=login, is_logged_in=is_logged_in, ready=ready).close()  # reused login
+    manager.open("admin", login=login, is_logged_in=is_logged_in, login_path="/login", ready=ready).close()
+    manager.open(
+        "admin", login=login, is_logged_in=is_logged_in, login_path="/login", ready=ready
+    ).close()  # reused login
     assert len(calls) == 2
 
 
@@ -314,7 +342,7 @@ def test_a_page_error_during_the_ready_check_means_not_yet(manager: SessionManag
             raise answer
         return answer
 
-    manager.open("admin", login=login, is_logged_in=is_logged_in, ready=ready).close()
+    manager.open("admin", login=login, is_logged_in=is_logged_in, login_path="/login", ready=ready).close()
     assert answers == []
 
 
@@ -348,7 +376,9 @@ def test_persistent_mode_gives_each_open_session_its_own_profile(
     def run() -> None:  # persistent mode starts its own Playwright: use a fresh thread
         m = SessionManager(settings_now)
         try:
-            one, two = (m.open("admin", login=login, is_logged_in=is_logged_in) for _ in range(2))
+            one, two = (
+                m.open("admin", login=login, is_logged_in=is_logged_in, login_path="/login") for _ in range(2)
+            )
             result.extend([one.profile, two.profile, is_logged_in(two.page)])
         finally:
             m.close()
@@ -381,7 +411,7 @@ def test_doctor_in_attach_mode_never_closes_the_persons_chrome(
 
     monkeypatch.setattr(session_module, "sync_playwright", FakePw)
     init_settings(
-        env_file("ALLOWED_HOSTS=127.0.0.1\nBROWSER_MODE=attach\nCDP_URL=http://127.0.0.1:9222\n"),
+        env_file("BROWSER_MODE=attach\nCDP_URL=http://127.0.0.1:9222\n"),
         root_dir=repo_copy,
     )
     assert "158.0" in SessionManager().check_browser()
@@ -408,8 +438,8 @@ def test_doctor_in_persistent_mode_never_falls_back_to_another_browser(
             return None
 
     monkeypatch.setattr(session_module, "sync_playwright", FakePw)
-    init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\nBROWSER_MODE=persistent\n"), root_dir=repo_copy)
+    init_settings(env_file("BROWSER_MODE=persistent\n"), root_dir=repo_copy)
     with pytest.raises(Error, match="not found"):
         SessionManager().check_browser()
-    init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\n"), root_dir=repo_copy)
+    init_settings(env_file(""), root_dir=repo_copy)
     assert "Playwright's own" in SessionManager().check_browser()  # normal mode: the run falls back too

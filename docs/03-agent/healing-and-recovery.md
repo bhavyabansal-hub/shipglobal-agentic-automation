@@ -54,7 +54,8 @@ popups from `domain` (e.g. merchant agreement popup).
 `needs`. Edges are **read-only skills** (navigation, open, search, close) learned from passing runs
 and approved page maps. Steps:
 
-1. Close a known blocker with its own button (never Escape on dialogs flagged in known bugs).
+1. Close a known blocker with its own button (never Escape on dialogs listed in the module's
+   dangerous interactions, `domain/constants/<module>/dangers.py`).
 2. Follow the path with read-only skills; check `needs` after each edge.
 3. `needs` holds → `RECOVERED_RETRY`. No path, or a path that would change data → L2.
 4. L2: Claude sees the state, the target, and the read-only skills; proposes a path; the judge
@@ -82,7 +83,7 @@ The judge is plain code. Claude's proposal is **one signal**; the judge combines
 | S4 | Core verified the action effect |
 | S5 | Core verified the step result |
 | S6 | DB check or oracle agrees with the UI |
-| S7 | Matches a known bug signature (`known_bugs.py`: step + error kind + text) |
+| S7 | The same test is an open bug in the bug register (`05-testing/bug-register.md`) |
 | S8 | Vision-only match |
 | S9 | Console error or failed request (≥ 400) during the step |
 
@@ -91,7 +92,7 @@ Decision table (first matching row wins):
 | # | Situation | Verdict | Confidence |
 |---|---|---|---|
 | 1 | Safety guard fired | ABORT run | — |
-| 2 | S7 | KNOWN_BUG (test stays strict-xfail) | 🟢 |
+| 2 | S7 | APP_BUG, "seen before" (still failed and red, D-58: never healed, never green) | 🟢 |
 | 3 | Heal or recovery, S4 + S5, and (S1 or S3) | HEALED / RECOVERED | 🟢 |
 | 4 | Heal or recovery, S4 + S5, only S2 (memory 0.65–0.85) | HEALED / RECOVERED | 🟡 |
 | 5 | Heal used and S5 failed | NEEDS HUMAN (wrong element or bug, can't tell) | 🔴 |

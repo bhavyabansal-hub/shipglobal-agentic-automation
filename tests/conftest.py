@@ -10,9 +10,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-import yaml
 
-from sgauto.core import run_id, track_test
+from sgauto.core import close_database, read_yaml, run_id, track_test
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -28,9 +27,15 @@ def pytest_configure(config: pytest.Config) -> None:
 
 def register_panel_markers(config: pytest.Config, root: Path) -> None:
     """One marker per panel of <root>/config/root.yaml (every environment)."""
-    data = yaml.safe_load((root / "config" / "root.yaml").read_text(encoding="utf-8"))
+    data = read_yaml(root / "config" / "root.yaml")  # never prints a line of it on a mistake
     for panel in sorted({p for environment in data["environments"].values() for p in environment["panels"]}):
         config.addinivalue_line("markers", f"{panel}: {panel} panel only (config/root.yaml)")
+
+
+def pytest_sessionfinish(session: object, exitstatus: int) -> None:
+    """Each pytest process (every xdist worker too) closes its DB connections when its session
+    ends, pass or fail (owner's checklist 3). atexit stays only as a safety net."""
+    close_database()
 
 
 @pytest.fixture(autouse=True)

@@ -21,11 +21,13 @@ import pymysql.cursors
 from pymysql.constants import CLIENT
 
 from sgauto.core.config.models import DbLimits, DbSettings
+from sgauto.core.constants import ms
 from sgauto.core.errors import DbError, SafetyViolationError
 
 log = logging.getLogger("sgauto.core.db")
 
 # MySQL 5.7+ / 8 (milliseconds) first, MariaDB (seconds) as fallback.
+_HARD_STOP_S = 5  # the client stops a query this long after the server's own limit
 _TIME_LIMITS = (
     "SET SESSION MAX_EXECUTION_TIME = {ms}",
     "SET SESSION max_statement_time = {s}",
@@ -80,7 +82,7 @@ def mysql_factory(cfg: DbSettings, limits: DbLimits) -> Factory:
                 autocommit=True,
                 client_flag=CLIENT.MULTI_RESULTS,  # never MULTI_STATEMENTS
                 connect_timeout=limits.connect_timeout_s,
-                read_timeout=limits.query_timeout_s + 5,  # hard stop if the server limit fails
+                read_timeout=limits.query_timeout_s + _HARD_STOP_S,  # if the server's own limit fails
                 write_timeout=limits.query_timeout_s,
                 ssl=tls,  # an SSLContext makes pymysql REQUIRE TLS
                 ssl_disabled=tls is None,
@@ -99,7 +101,7 @@ def prepare(conn: Connection, limits: DbLimits) -> None:
         cur.execute("SET SESSION TRANSACTION READ ONLY")
         for statement in _TIME_LIMITS:
             try:
-                cur.execute(statement.format(ms=limits.query_timeout_s * 1000, s=limits.query_timeout_s))
+                cur.execute(statement.format(ms=int(ms(limits.query_timeout_s)), s=limits.query_timeout_s))
                 break
             except pymysql.err.Error:
                 continue

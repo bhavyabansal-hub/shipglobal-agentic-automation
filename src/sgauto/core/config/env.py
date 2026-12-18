@@ -15,12 +15,14 @@ from sgauto.core.errors.errors import ConfigError
 
 _values: dict[str, str] | None = None
 _secret_keys: set[str] = set()  # keys config names for logins, passwords, DSNs (any spelling)
+_config_secrets: set[str] = set()  # secret VALUES from config files (root.yaml account emails, passwords)
 
 
 def load(env_file: Path | None = None) -> None:
     """Load once. `env_file` must exist if given; a missing default .env is fine."""
     global _values  # noqa: PLW0603 (process-wide singleton by design)
     _secret_keys.clear()  # named again by the config that is loaded with these values
+    _config_secrets.clear()
     file_values: dict[str, str] = {}
     if env_file is not None:
         if not env_file.is_file():
@@ -34,6 +36,7 @@ def reset() -> None:
     global _values  # noqa: PLW0603
     _values = None
     _secret_keys.clear()
+    _config_secrets.clear()
 
 
 def _all() -> dict[str, str]:
@@ -63,12 +66,19 @@ def is_set(name: str) -> bool:
 
 _SECRET_WORDS = ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "DSN", "COOKIE", "_USERS", "_USER")
 _MIN_SECRET_LEN = 4
+MIN_SECRET_LEN = _MIN_SECRET_LEN  # shorter values are never redacted (they would blank ordinary words)
 
 
 def mark_secret(*names: str) -> None:
-    """Keys whose values are secret whatever they are called (actors.yaml `user_env` /
-    `password_env` / `pool_env`, agent.yaml `dsn_env`): the config loader names them."""
+    """Keys whose values are secret whatever they are called (agent.yaml `dsn_env`): the config
+    loader names them."""
     _secret_keys.update(n for n in names if n)
+
+
+def add_secret_values(*values: str) -> None:
+    """Secret values that come from config files, not from .env (root.yaml test account
+    emails and passwords, D-56): redacted like .env secrets. Too-short values are skipped."""
+    _config_secrets.update(v.strip() for v in values if len(v.strip()) >= _MIN_SECRET_LEN)
 
 
 def secret_values() -> list[str]:
@@ -82,7 +92,7 @@ def secret_values() -> list[str]:
         and len(v.strip()) >= _MIN_SECRET_LEN
     }
     parts = {p.strip() for v in found for p in v.split(",") if len(p.strip()) >= _MIN_SECRET_LEN}
-    return sorted(found | parts, key=len, reverse=True)
+    return sorted(found | parts | _config_secrets, key=len, reverse=True)
 
 
 def export(name: str, value: str) -> None:

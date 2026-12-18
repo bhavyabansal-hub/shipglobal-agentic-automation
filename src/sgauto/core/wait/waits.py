@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from sgauto.core.constants import S_PER_MIN
 from sgauto.core.errors import WaitTimeoutError
 
 _MAX_CRON_MINUTES = 60
@@ -59,7 +60,7 @@ def next_cron_slot(now: datetime, every_min: int = 5) -> datetime:
     """The next moment the cron runs (:00, :05, :10 ... for every_min=5), strictly after `now`."""
     if not 1 <= every_min <= _MAX_CRON_MINUTES or _MAX_CRON_MINUTES % every_min:
         raise ValueError("every_min must divide 60 (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60)")
-    step = every_min * 60
+    step = every_min * S_PER_MIN
     epoch = now.astimezone(UTC).timestamp()
     slot = math.floor(epoch / step) * step + step
     return datetime.fromtimestamp(slot, UTC)

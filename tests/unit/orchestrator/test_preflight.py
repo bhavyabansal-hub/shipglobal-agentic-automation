@@ -10,24 +10,32 @@ from pathlib import Path
 import pytest
 
 from sgauto.cli import main
-from sgauto.core import ExitCode
+from sgauto.core import DbError, ExitCode
+from sgauto.orchestrator.stages import preflight as preflight_mod
 from sgauto.orchestrator.stages.preflight import Level, exit_code, preflight
 
 SECRET = "Sup3r-Secret-Pw"
-GOOD = f"""ALLOWED_HOSTS=127.0.0.1
-ADMIN_URL=http://127.0.0.1:9/admin
-VENDOR_URL=http://127.0.0.1:9/vendor
-ADMIN_USER=admin.person@example.com
-ADMIN_PASSWORD={SECRET}
-APPROVER_USER=approver.person@example.com
-APPROVER_PASSWORD={SECRET}
-VENDOR_USERS=v1@example.com,v2@example.com
-VENDOR_PASSWORD={SECRET}
-"""
+PANELS = {
+    "admin": "http://127.0.0.1:9/admin",
+    "vendor": "http://127.0.0.1:9/vendor",
+    "franchise": "http://127.0.0.1:9/franchise",
+}
+GOOD = "SG_RUN_ID=test-run-doctor\n"  # .env holds only DB credentials now (D-56)
 
 
 def levels(findings: list) -> dict[str, Level]:  # type: ignore[type-arg]
     return {f.check: f.level for f in findings}
+
+
+@pytest.fixture(autouse=True)
+def _panels(stage: Callable[..., Path], actors: Callable[..., Path]) -> None:
+    """Every panel URL (root.yaml) and every account (root.yaml `actors:`) set in the test copy (D-56)."""
+    stage(panels=PANELS)
+    actors(
+        admin=[("admin.person@example.com", SECRET)],
+        approver=[("approver.person@example.com", SECRET)],
+        vendor=[("v1@example.com", SECRET), ("v2@example.com", SECRET)],
+    )
 
 
 def test_a_complete_setup_is_all_good(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
@@ -36,32 +44,44 @@ def test_a_complete_setup_is_all_good(repo_copy: Path, env_file: Callable[[str],
     assert levels(findings)["admin panel"] is Level.OK
 
 
-def test_missing_keys_are_named_and_values_are_never_shown(
-    repo_copy: Path, env_file: Callable[[str], Path]
+def test_missing_panels_and_accounts_are_named_and_values_are_never_shown(
+    repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path], actors: Callable[..., Path]
 ) -> None:
-    text = GOOD.replace("VENDOR_URL=http://127.0.0.1:9/vendor\n", "").replace(
-        "APPROVER_USER=approver.person@example.com\n", ""
-    )
-    findings = preflight(env_file(text), root_dir=repo_copy, browser=False, db=False)
+    stage(panels={"franchise": ""})  # not known yet
+    actors(approver=[("", "")])  # not filled yet
+    findings = preflight(env_file(GOOD), root_dir=repo_copy, browser=False, db=False)
     lines = "\n".join(f.line() for f in findings)
-    assert "VENDOR_URL (vendor panel URL)" in lines and "APPROVER_USER" in lines
+    assert "franchise panel: no URL yet" in lines
+    assert "actor approver: 1 of 1 account(s) not filled in config/root.yaml" in lines
     assert SECRET not in lines and "admin.person@example.com" not in lines
+    assert levels(findings)["franchise panel"] is Level.WARN  # admin and vendor still run
     assert levels(findings)["actor approver"] is Level.WARN  # an unused actor does not block
-    assert exit_code(findings) is ExitCode.STAGE_FAILURE
+    assert exit_code(findings) is ExitCode.OK
+    stage(panels=dict.fromkeys(PANELS, ""), apis={"admin": "http://127.0.0.1:9"})  # API-only
+    api_only = preflight(env_file(GOOD), root_dir=repo_copy, browser=False, db=False)
+    assert "panels" not in levels(api_only) and exit_code(api_only) is ExitCode.OK  # API runs go on
+    assert levels(api_only)["admin panel"] is Level.WARN
+    stage(apis=dict.fromkeys(("admin", "vendor", "franchise"), ""))  # no panel and no API at all
+    none = preflight(env_file(GOOD), root_dir=repo_copy, browser=False, db=False)
+    assert levels(none)["urls"] is Level.FAIL and exit_code(none) is ExitCode.STAGE_FAILURE
 
 
-def test_a_panel_outside_the_allowed_hosts_is_a_safety_stop(
-    repo_copy: Path, env_file: Callable[[str], Path]
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"panels": {"vendor": "https://vendor.shipglobal.in"}},  # production
+        {"panels": {"vendor": "https://vendor.stg.shipgl.in.evil.com"}},  # looks like staging
+        {"apis": {"vendor": "https://api.shipglobal.in"}},  # production API
+        {"apis": {"franchise": "https://api.shipgl.in"}},  # outside staging
+        {"domain": "shipgl.in"},  # a whole site as "staging"
+    ],
+)
+def test_anything_off_staging_in_root_yaml_is_a_safety_stop(
+    repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path], change: dict[str, object]
 ) -> None:
-    findings = preflight(
-        env_file(
-            GOOD.replace("VENDOR_URL=http://127.0.0.1:9/vendor", "VENDOR_URL=https://vendor.live.example.com")
-        ),
-        root_dir=repo_copy,
-        browser=False,
-        db=False,
-    )
-    assert levels(findings)["vendor panel"] is Level.FAIL
+    stage(**change)
+    findings = preflight(env_file(GOOD), root_dir=repo_copy, browser=False, db=False)
+    assert levels(findings)["config"] is Level.FAIL, [f.line() for f in findings]
     assert exit_code(findings) is ExitCode.SAFETY_VIOLATION
 
 
@@ -195,3 +215,41 @@ def test_dsns_that_cannot_be_read_count_as_unsafe(
     text = GOOD + f"ANTHROPIC_API_KEY=sk-test\nAGENT_MEMORY_DSN={dsn}\n"
     findings = preflight(env_file(text), root_dir=repo_copy, browser=False, db=False, agent=True)
     assert levels(findings)["agent memory"] is level
+
+
+class _Db:
+    def __init__(self, extra: list[str] | Exception):
+        self.extra = extra
+
+    def check_read_only(self) -> None:
+        return None
+
+    def extra_grants(self) -> list[str]:
+        if isinstance(self.extra, Exception):
+            raise self.extra
+        return self.extra
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ([], Level.OK, "SELECT only"),
+        (["INSERT", "UPDATE"], Level.WARN, "INSERT, UPDATE"),
+        (DbError("grants could not be read (error 1142)"), Level.WARN, "could not read"),
+    ],
+)
+def test_doctor_warns_when_the_db_user_can_do_more_than_select(
+    case: tuple[list[str] | Exception, Level, str],
+    repo_copy: Path,
+    env_file: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every connection is proven read-only anyway; rights beyond SELECT are a risk to fix (use a
+    SELECT-only user), so doctor warns, never says OK, never fails the run."""
+    extra, level, said = case
+    monkeypatch.setattr(preflight_mod, "database", lambda: _Db(extra))
+    db = GOOD + f"DB_HOST=127.0.0.1\nDB_PORT=9\nDB_USER=reader\nDB_PASSWORD={SECRET}\nDB_SSL=false\n"
+    found = next(
+        f for f in preflight(env_file(db), root_dir=repo_copy, browser=False) if f.check == "database"
+    )
+    assert found.level is level and said in found.detail, found

@@ -35,8 +35,9 @@ TBD
 ## 6. Test coverage
 TBD
 
-## 7. Known bugs
-None recorded yet.
+## 7. Bugs
+No list here (D-58): a bug fails its test and is kept in the bug register
+(`artifacts/bugs/BUGS.md`; `python -m sgauto bugs --module services`).
 
 ## 8. Test data and accounts
 TBD

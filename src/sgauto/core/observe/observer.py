@@ -19,19 +19,22 @@ import weakref
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote, quote_plus, urlsplit
 
 from playwright.sync_api import BrowserContext, ConsoleMessage, Dialog, Error, Frame, Page, Request, Response
 
 from sgauto.core.config import env
+from sgauto.core.config.loader import settings
 from sgauto.core.errors import SafetyViolationError
 from sgauto.core.events import SafetyViolation, bus
 from sgauto.core.guards import assert_allowed_host
 
-_HTTP_ERROR = 400
+_HTTP_ERROR = HTTPStatus.BAD_REQUEST
 _MAX_ARIA = 20_000
 _MAX_TEXT = 300
+_MAX_EVENT_TEXT = 600  # a console / network line kept for the agent
 _SECRET_PARAM = re.compile(
     r"([?&#](?:access_token|token|key|api_key|password|pass|auth|session|sid|code|sig|signature"
     r"|user|username|email|login|mobile|phone)=)[^&#]*",
@@ -170,7 +173,7 @@ class Observer:
     # --- listeners ------------------------------------------------------------------------
     def _add(self, kind: str, text: str) -> None:
         with self._lock:
-            self.events.append(BrowserEvent(kind, redact(text)[: _MAX_TEXT * 2]))
+            self.events.append(BrowserEvent(kind, redact(text)[:_MAX_EVENT_TEXT]))
             self._totals[kind] = self._totals.get(kind, 0) + 1
 
     def _on_console(self, msg: ConsoleMessage) -> None:
@@ -255,7 +258,7 @@ class Observer:
         title = ""
         try:
             title = page.title()
-            aria = page.locator(scope or "body").aria_snapshot(timeout=5000)
+            aria = page.locator(scope or "body").aria_snapshot(timeout=settings().timing.capture)
             texts = list(page.evaluate(_VISIBLE_MESSAGES_JS, list(extra_selectors)))
         except Error:
             pass

@@ -6,7 +6,7 @@ each one proves its effect, and its problems go to the help desk like any action
     widgets.set_date(page, L.SHIP_DATE, date(2026, 12, 18), fmt="%d/%m/%Y")
     widgets.open_tab(page, "Documents")
     widgets.close_dialog(page, L.EDIT_DIALOG, L.EDIT_DIALOG_CLOSE)
-    widgets.press_escape(page, L.EDIT_DIALOG, allowed=False)   # known bug: refused
+    widgets.press_escape(page, L.EDIT_DIALOG, allowed=False)   # Escape loses data here: refused
     row = widgets.find_row(page, L.ORDERS_TABLE, "ORD-123", loaded=orders_loaded, next_page=L.NEXT_PAGE)
     widgets.show_slide(page, "Free shipping", carousel=L.BANNERS, next_button=L.CAROUSEL_NEXT)
     verified.click(page, L.SAVE, expect=toast_shown(msg.SAVED))  # a toast: only a NEW one counts
@@ -25,6 +25,7 @@ from playwright.sync_api import Error, Page
 from sgauto.core.actions import verified
 from sgauto.core.actions.ui_signals import busy
 from sgauto.core.config.loader import settings
+from sgauto.core.constants import seconds
 from sgauto.core.errors import (
     ActionNotVerifiedError,
     ConfigError,
@@ -136,10 +137,12 @@ def close_dialog(page: Page, dialog: Fingerprint, close_button: Fingerprint) -> 
 
 
 def press_escape(page: Page, dialog: Fingerprint, *, allowed: bool = True) -> None:
-    """Close a dialog with Escape and prove it is gone. `allowed=False` for dialogs listed in a
-    module's known bugs (Escape breaks them): refused, use close_dialog()."""
+    """Close a dialog with Escape and prove it is gone. `allowed=False` for dialogs where Escape
+    loses data (a bug its own test proves, D-58): refused, so other tests use close_dialog()."""
     if not allowed:
-        raise ConfigError(f"Escape is not allowed on {dialog.describe()} (known bug): use its close button")
+        raise ConfigError(
+            f"Escape is not allowed on {dialog.describe()} (Escape breaks it): use its close button"
+        )
     locate(page, dialog)  # it must be open now
     page.keyboard.press("Escape")
     _wait(page, dialog_closed(dialog))
@@ -246,16 +249,14 @@ def show_slide(
 
 
 def _wait(page: Page, check: Check) -> None:
-    timeout = settings().root.defaults.timeouts_ms.dialog / 1000
+    timeout = seconds(settings().root.defaults.timeouts_ms.dialog)
     try:
         poll_until(
-            lambda: check.evaluate(page).ok, timeout_s=timeout, interval_s=0.1, message=check.describe()
+            lambda: check.evaluate(page).ok, timeout_s=timeout, interval_s=_poll_s(), message=check.describe()
         )
     except WaitTimeoutError as exc:
         raise ActionNotVerifiedError(f"effect not seen: {check.describe()}") from exc
 
-
-_SETTLE_S = 1.0  # loaded rows must hold still this long (late XHR re-draws)
 
 # data rows of a table, or "" while it has none or only placeholder rows
 # _rows_text answers that are not rows (they start with NUL, which no row text can)
@@ -293,14 +294,14 @@ def _rows_before_paging(page: Page, whole_table: Fingerprint) -> str:
         return now if now and now not in _NOT_ROWS else None
 
     try:
-        return poll_until(real, timeout_s=_action_s(), interval_s=0.2, message="rows before paging")
+        return poll_until(real, timeout_s=_action_s(), interval_s=_poll_s(), message="rows before paging")
     except WaitTimeoutError as exc:
         raise WaitTimeoutError(f"{whole_table.describe()}: no readable rows to page from") from exc
 
 
 def _read_page(page: Page, whole_row: Fingerprint, whole_table: Fingerprint, text: str, loaded: Check) -> str:
     """'found' / 'several' / 'absent' for the current page. 'found' counts at once; the other two
-    only once the page has loaded (see find_row) and the answer held still for _SETTLE_S.
+    only once the page has loaded (see find_row) and the answer held still for timing_ms.settle (root.yaml).
     When time is up it raises: a missing table, a page still loading or changing is never
     'this row is not there'."""
     seen: dict[str, Any] = {"key": None, "since": 0.0, "why": "nothing read yet"}
@@ -326,10 +327,12 @@ def _read_page(page: Page, whole_row: Fingerprint, whole_table: Fingerprint, tex
         if key != seen["key"]:
             seen.update(key=key, since=now)
             return None
-        return verdict if verdict and now - seen["since"] >= _SETTLE_S else None
+        return verdict if verdict and now - seen["since"] >= _settle_s() else None
 
     try:
-        return poll_until(settled, timeout_s=_action_s() + _SETTLE_S, interval_s=0.2, message="table loaded")
+        return poll_until(
+            settled, timeout_s=_action_s() + _settle_s(), interval_s=_poll_s(), message="table loaded"
+        )
     except WaitTimeoutError as exc:
         if seen["why"] == "table not found":
             raise LocatorNotFoundError(f"table {whole_table.describe()} not found") from exc
@@ -441,16 +444,28 @@ def _can_page(page: Page, next_page: Fingerprint) -> bool:
             end_since.clear()
             return says
         end_since[:] = end_since or [time.monotonic()]
-        return "end" if time.monotonic() - end_since[0] >= _SETTLE_S else None
+        return "end" if time.monotonic() - end_since[0] >= _settle_s() else None
 
     try:
-        return poll_until(look, timeout_s=_action_s(), interval_s=0.2, message="next page button") == "more"
+        return (
+            poll_until(look, timeout_s=_action_s(), interval_s=_poll_s(), message="next page button")
+            == "more"
+        )
     except WaitTimeoutError as exc:
         raise WaitTimeoutError(f"could not tell whether {next_page.describe()} leads to more pages") from exc
 
 
 def _action_s() -> float:
-    return settings().root.defaults.timeouts_ms.action / 1000
+    return seconds(settings().root.defaults.timeouts_ms.action)
+
+
+def _poll_s() -> float:
+    return seconds(settings().timing.poll)
+
+
+def _settle_s() -> float:
+    """Loaded rows / "last page" must hold still this long (late XHR re-draws)."""
+    return seconds(settings().timing.settle)
 
 
 # a slide is shown when a person sees it: not hidden / transparent (fade carousels stack slides
@@ -483,8 +498,10 @@ class _SlideShown(Check):
         if found is None:
             return CheckResult(False, "carousel not found", self.describe(), unknown=True)
         try:
-            found.locator.scroll_into_view_if_needed(timeout=2000)  # below the fold is not "not shown"
-            box = found.locator.element_handle(timeout=2000)
+            found.locator.scroll_into_view_if_needed(
+                timeout=settings().timing.scroll
+            )  # below the fold is not "not shown"
+            box = found.locator.element_handle(timeout=settings().timing.scroll)
             ok = bool(found.locator.get_by_text(self.text, exact=self.exact).evaluate_all(_SHOWN_JS, box))
         except Error:
             return CheckResult(False, "page changing", self.describe(), unknown=True)
@@ -518,7 +535,9 @@ def _slide_signature(page: Page, carousel: Fingerprint) -> str:
     if found is None:
         return ""
     try:
-        found.locator.scroll_into_view_if_needed(timeout=2000)  # whole carousel seen: same samples
+        found.locator.scroll_into_view_if_needed(
+            timeout=settings().timing.scroll
+        )  # whole carousel seen: same samples
         return str(found.locator.evaluate(_AROUND_JS))
     except Error:
         return ""
@@ -531,7 +550,7 @@ def _slide_before(page: Page, carousel: Fingerprint) -> str:
         return poll_until(
             lambda: _slide_signature(page, carousel) or None,
             timeout_s=_action_s(),
-            interval_s=0.2,
+            interval_s=_poll_s(),
             message="carousel before",
         )
     except WaitTimeoutError as exc:

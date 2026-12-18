@@ -1,18 +1,21 @@
 """A small HTTP client for staging APIs (API setup cooks now, the `api` layer later).
 
     client = HttpClient("https://api.stg.example.com", auth=BearerAuth(login))
-    order = client.post("/orders", json={...}, expect=201).json()
+    order = client.post("/orders", json={...}, expect=HTTPStatus.CREATED).json()
 
-- **Staging only:** every request AND every redirect is checked against ALLOWED_HOSTS
+- **Staging only:** every request AND every redirect is checked against the allowed hosts
   (SafetyViolationError, the run stops).
 - **Auth:** an `Auth` adds headers; on a 401 it may `refresh()` once and the call is repeated.
   Login itself is given by the caller (the core knows no product endpoints).
 - **Capture:** the last calls are kept as `HttpExchange` (method, path, status, time, bodies):
   redacted (secrets from .env; password / token / session / cookie / api key / otp fields at any
   depth and of any type) and cut short. Headers are never kept.
-- `allowed_hosts=` may narrow ALLOWED_HOSTS, never widen it (SafetyViolationError).
-- Failures are `HttpError` (infra, "the test broke"): no connection, timeout, or a status the
-  caller said it did not expect (`expect=`). Without `expect=` any status is returned as is.
+- `allowed_hosts=` may narrow the allowed hosts (root.yaml), never widen them (SafetyViolationError).
+- **Strict status (checklist 3-4):** every call names the status(es) it expects, as `HTTPStatus`
+  (`expect=`, required). Any other status is `UnexpectedStatusError`: the APP is wrong (failed,
+  recorded in the bug register), with method, endpoint, expected and actual; so is a body that
+  is not JSON (`UnexpectedBodyError`). No answer at all (no connection, timeout) or a staging
+  gateway answer (502 / 503 / 504, the app is down) is `HttpError` (infra, "the test broke").
 """
 
 from __future__ import annotations
@@ -26,17 +29,28 @@ import urllib.request
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from http import HTTPStatus
 from http.client import HTTPMessage
 from typing import IO, Any, Protocol, override
 
 from sgauto.core.config.loader import settings
-from sgauto.core.errors import ConfigError, HttpError, SafetyViolationError
+from sgauto.core.constants import ms, seconds
+from sgauto.core.errors import (
+    ConfigError,
+    HttpError,
+    SafetyViolationError,
+    SessionExpiredError,
+    UnexpectedBodyError,
+    UnexpectedStatusError,
+)
 from sgauto.core.guards import assert_allowed_host
 from sgauto.core.guards.guards import _host_matches
 from sgauto.core.observe import add_secret, redact
 
 _KEEP_BODY = 2000
-_UNAUTHORIZED = 401
+_ERROR_BODY = 300  # how much of the answer an UnexpectedStatusError shows
+# answered by the staging gateway / load balancer when the app is down: infra, not an app bug
+_GATEWAY = frozenset({HTTPStatus.BAD_GATEWAY, HTTPStatus.SERVICE_UNAVAILABLE, HTTPStatus.GATEWAY_TIMEOUT})
 # Field names whose values are never kept (any type, any depth). Names are compared lower-case
 # with "-", "_" and "." removed: "X-Api-Key", "refresh_token", "session.id" all match.
 _SECRET_PARTS = ("password", "passwd", "passcode", "token", "secret", "apikey", "accesskey", "session",
@@ -52,7 +66,7 @@ _SECRET_WORDS = frozenset(
 _SAFE_ON_REDIRECT = frozenset({"accept", "accept-language", "user-agent"})
 _KEY = r"[\w.-]+"
 # fallback for bodies that are not JSON: "name": "value" / 123, and form fields name=value
-_JSON_FIELD = re.compile(rf'("({_KEY})"\s*:\s*)("(?:\\.|[^"\\])*"|[^,}}\]\s]+)')
+_JSON_FIELD = re.compile(rf'(?P<lead>"(?P<name>{_KEY})"\s*:\s*)("(?:\\.|[^"\\])*"|[^,}}\]\s]+)')
 _FORM_FIELD = re.compile(rf"(?<![\w.-])({_KEY})=([^&\s]*)")
 
 
@@ -95,10 +109,11 @@ class HttpResponse:
     headers: Mapping[str, str]
     body: bytes
     elapsed_ms: int
+    redirected: bool = False  # answered from another URL than the one called
 
     @property
     def ok(self) -> bool:
-        return 200 <= self.status < 300  # noqa: PLR2004
+        return HTTPStatus.OK <= self.status < HTTPStatus.MULTIPLE_CHOICES
 
     @property
     def text(self) -> str:
@@ -108,7 +123,14 @@ class HttpResponse:
         try:
             return jsonlib.loads(self.body)
         except ValueError as exc:
-            raise HttpError(f"{_path(self.url)} {self.status}: body is not JSON") from exc
+            if self.redirected:  # an API sent to a (login) page: our session ended, not the app
+                raise SessionExpiredError(
+                    f"{_path(self.url)} {self.status}: the API call was redirected to a page that is "
+                    "not JSON (session over?)"
+                ) from exc
+            raise UnexpectedBodyError(
+                f"{_path(self.url)} {self.status}: body is not JSON: {_clean(self.text)[:_ERROR_BODY]}"
+            ) from exc
 
 
 @dataclass(frozen=True)
@@ -170,7 +192,7 @@ class HttpClient:
         self.base_url = base_url.rstrip("/")
         self.auth = auth
         self.headers = {"Accept": "application/json", **(headers or {})}
-        self.timeout_s = timeout_s or settings().root.defaults.timeouts_ms.navigation / 1000
+        self.timeout_s = timeout_s or seconds(settings().root.defaults.timeouts_ms.navigation)
         self.exchanges: deque[HttpExchange] = deque(maxlen=keep)
         self._opener = urllib.request.build_opener(_GuardedRedirects(self.allowed))
 
@@ -216,23 +238,29 @@ class HttpClient:
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
         headers: Mapping[str, str] | None = None,
-        expect: int | Iterable[int] | None = None,
+        expect: HTTPStatus | Iterable[HTTPStatus],
         auth: bool = True,
     ) -> HttpResponse:
-        """Send one request. `expect`: the status(es) that count as success (else HttpError).
-        `auth=False` for the login call itself."""
+        """Send one request. `expect`: the status(es) this call must get, else
+        UnexpectedStatusError. `auth=False` for the login call itself."""
+        wanted = _expected(expect)
         url = self._url(path, params)
         body = None if json is None else jsonlib.dumps(json).encode("utf-8")
         response = self._send(method, url, body, headers, auth=auth)
-        if response.status == _UNAUTHORIZED and auth and self.auth is not None and self.auth.refresh(self):
+        # a 401 the call expects IS the answer (a negative test): never log in again for it
+        unauthorized = response.status == HTTPStatus.UNAUTHORIZED and HTTPStatus.UNAUTHORIZED not in wanted
+        if unauthorized and auth and self.auth is not None and self.auth.refresh(self):
             response = self._send(method, url, body, headers, auth=auth)
-        if expect is not None:
-            wanted = {expect} if isinstance(expect, int) else set(expect)
-            if response.status not in wanted:
-                snippet = _clean(response.text)[:300]
-                raise HttpError(
-                    f"{method} {_path(url)}: expected {sorted(wanted)}, got {response.status}: {snippet}"
-                )
+        if response.status not in wanted and response.status in _GATEWAY:
+            raise HttpError(  # the staging gateway answered, not the app: never a recorded app bug
+                f"{method} {_path(url)}: staging not reachable ({_named(response.status)}), "
+                f"expected {' or '.join(_named(s) for s in wanted)}"
+            )
+        if response.status not in wanted:
+            raise UnexpectedStatusError(
+                f"{method} {_path(url)}: expected {' or '.join(_named(s) for s in wanted)}, "
+                f"got {_named(response.status)}: {_clean(response.text)[:_ERROR_BODY]}"
+            )
         return response
 
     # --- internals ----------------------------------------------------------------------------
@@ -268,7 +296,7 @@ class HttpClient:
             reason = getattr(exc, "reason", exc)
             raise HttpError(f"{method} {_path(url)}: no answer ({_clean(str(reason))})") from exc
         finally:
-            elapsed_ms = int((time.monotonic() - started) * 1000)
+            elapsed_ms = int(ms(time.monotonic() - started))
             self.exchanges.append(  # keep=0 keeps none: never read the result back from here
                 HttpExchange(
                     method=method,
@@ -279,7 +307,25 @@ class HttpClient:
                     response_body=_clean(payload.decode("utf-8", errors="replace")),
                 )
             )
-        return HttpResponse(status, final_url, answer_headers, payload, elapsed_ms)
+        return HttpResponse(status, final_url, answer_headers, payload, elapsed_ms, final_url != url)
+
+
+def _expected(expect: HTTPStatus | Iterable[HTTPStatus]) -> tuple[HTTPStatus, ...]:
+    """The expected statuses, as HTTPStatus only (checklist 10: no bare numbers), at least one."""
+    given = (expect,) if isinstance(expect, int) else tuple(expect)
+    if not given:
+        raise ConfigError("expect= needs at least one HTTPStatus")
+    if bad := [s for s in given if not isinstance(s, HTTPStatus)]:
+        raise ConfigError(f"expect= takes HTTPStatus values (e.g. HTTPStatus.OK), not {bad}")
+    return given
+
+
+def _named(status: int) -> str:
+    """200 OK, 500 Internal Server Error; an unknown code as itself."""
+    try:
+        return f"{status} {HTTPStatus(status).phrase}"
+    except ValueError:
+        return str(status)
 
 
 def _path(url: str) -> str:
@@ -289,25 +335,16 @@ def _path(url: str) -> str:
 
 
 def _narrowed(hosts: Iterable[str] | None) -> tuple[str, ...]:
-    """ALLOWED_HOSTS, or fewer of them: a caller may narrow the staging guard, never widen it."""
+    """The allowed hosts, or fewer of them: a caller may narrow the staging guard, never widen it."""
     allowed = settings().allowed_hosts
     if hosts is None:
         return allowed
     chosen = tuple(h.strip().lower() for h in hosts if h.strip())
     if not chosen:
         raise SafetyViolationError("allowed_hosts is empty: refusing to open any host")
-    if extra := [h for h in chosen if not any(_covers(pattern, h) for pattern in allowed)]:
-        raise SafetyViolationError(f"hosts not in ALLOWED_HOSTS: {', '.join(extra)} (staging only)")
+    if extra := [h for h in chosen if not any(_host_matches(h, pattern) for pattern in allowed)]:
+        raise SafetyViolationError(f"hosts not allowed: {', '.join(extra)} (config/root.yaml, staging only)")
     return chosen
-
-
-def _covers(pattern: str, host: str) -> bool:
-    """`pattern` (from ALLOWED_HOSTS) allows everything `host` allows. A plain host is covered by
-    itself or a matching wildcard; a wildcard only by an equal or wider wildcard."""
-    pattern = pattern.strip().lower()
-    if host.startswith("*."):
-        return pattern.startswith("*.") and host[1:].endswith(pattern[1:])
-    return _host_matches(host, pattern)
 
 
 def is_secret_field(name: str) -> bool:
@@ -321,7 +358,7 @@ def is_secret_field(name: str) -> bool:
     words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", split).lower().replace("-", " ").replace("_", " ")
     parts = words.replace(".", " ").split()
     return any(
-        word in _SECRET_WORDS and not (word == "pin" and parts[i + 1 : i + 2] == ["code"])
+        word in _SECRET_WORDS and not (word == "pin" and parts[i + 1 :][:1] == ["code"])
         for i, word in enumerate(parts)
     )
 
@@ -353,6 +390,8 @@ def _clean(text: str) -> str:
     try:
         text = jsonlib.dumps(_hide(jsonlib.loads(text)), ensure_ascii=False)
     except ValueError:
-        text = _JSON_FIELD.sub(lambda m: m[1] + '"[secret]"' if is_secret_field(m[2]) else m[0], text)
+        text = _JSON_FIELD.sub(
+            lambda m: m["lead"] + '"[secret]"' if is_secret_field(m["name"]) else m[0], text
+        )
         text = _FORM_FIELD.sub(lambda m: f"{m[1]}=[secret]" if is_secret_field(m[1]) else m[0], text)
     return redact(_JWT.sub("[secret]", text))[:_KEEP_BODY]

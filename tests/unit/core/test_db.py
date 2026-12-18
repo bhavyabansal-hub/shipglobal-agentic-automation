@@ -369,3 +369,58 @@ def test_model_uses_the_given_database() -> None:
 
     db, _ = make_db([{"id": 3, "name": "x", "status": "draft"}])
     assert ServiceModel(db).by_id(3) == ServiceRow(id=3, name="x", status=Status.DRAFT)
+
+
+# --- the DB user's grants (doctor): SELECT only, never shown -------------------------------------
+
+
+def _grants(*lines: str) -> Database:
+    db, _ = make_db([{"Grants for reader@%": line} for line in lines])
+    return db
+
+
+@pytest.mark.parametrize(
+    ("lines", "extra"),
+    [
+        (["GRANT USAGE ON *.* TO `reader`@`%`", "GRANT SELECT ON `qa_1`.* TO `reader`@`%`"], []),
+        (["GRANT SELECT (`id`, `name`) ON `qa_1`.`vendor` TO `reader`@`%`"], []),  # column-level
+        (["GRANT SELECT, INSERT, UPDATE ON `qa_1`.* TO `reader`@`%`"], ["INSERT", "UPDATE"]),
+        (
+            ["GRANT ALL PRIVILEGES ON *.* TO `reader`@`%` WITH GRANT OPTION"],
+            ["ALL PRIVILEGES", "GRANT OPTION"],
+        ),
+        (["GRANT SELECT, UPDATE (`status`) ON `qa_1`.`orders` TO `reader`@`%`"], ["UPDATE"]),
+        (
+            ["GRANT SELECT ON `other_db`.* TO `reader`@`%`", "GRANT DELETE ON `x`.* TO `reader`@`%`"],
+            ["DELETE"],
+        ),
+        (["GRANT `writer_role` TO `reader`@`%`"], ["a role (its rights unknown)"]),
+        (["GRANT PROXY ON ''@'%' TO 'reader'@'%'"], ["PROXY"]),
+    ],
+)
+def test_extra_grants_names_every_right_beyond_select(lines: list[str], extra: list[str]) -> None:
+    assert _grants(*lines).extra_grants() == extra
+
+
+def test_grants_never_show_a_password_hash() -> None:
+    """MariaDB prints the password hash in SHOW GRANTS: only privilege names ever come back."""
+    db = _grants("GRANT USAGE ON *.* TO `reader`@`%` IDENTIFIED BY PASSWORD '*A4B6157319038724E3560894F7F9'")
+    assert db.extra_grants() == []
+    db = _grants(
+        "GRANT INSERT ON *.* TO `reader`@`%` IDENTIFIED BY PASSWORD '*A4B6157319038724E3560894F7F932C8'"
+    )
+    assert "A4B6157" not in " ".join(db.extra_grants())
+
+
+def test_unreadable_grants_are_a_db_error_never_select_only() -> None:
+    db, factory = make_db()
+    factory.make = lambda: _failing("SHOW GRANTS")
+    with pytest.raises(DbError, match="grants"):
+        db.extra_grants()
+
+
+def _failing(statement: str) -> FakeConn:
+    conn = FakeConn()
+    conn.fail_on = statement
+    conn.fail_with = pymysql.err.OperationalError(1142, "SHOW GRANTS denied")
+    return conn

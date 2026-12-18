@@ -1,14 +1,17 @@
 """Load and validate config ONCE per process.
 
-Order (config-reference.md): root.yaml -> actors.yaml -> modules/*.yaml (one settings file per
-module) -> agent.yaml -> .env (or --env-file) -> command-line overrides. A suite is loaded on
+Order (config-reference.md): root.yaml (panels, APIs, URLs, actors) -> modules/*.yaml
+(one settings file per module) -> agent.yaml -> .env (DB credentials; or --env-file) ->
+command-line overrides. A suite is loaded on
 demand with load_suite().
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
@@ -20,12 +23,14 @@ from sgauto.core.config.models import (
     ActorsConfig,
     AgentConfig,
     DbSettings,
+    Environment,
     ModuleConfig,
     RootConfig,
     Suite,
+    Timing,
 )
 from sgauto.core.constants.enums import Browser, BrowserMode
-from sgauto.core.errors.errors import ConfigError
+from sgauto.core.errors.errors import ConfigError, SafetyViolationError
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -46,8 +51,9 @@ class Settings:
     browser_mode: BrowserMode
     cdp_url: str | None  # attach mode only: local Chrome started with --remote-debugging-port
     shard: tuple[int, int]  # (index, count), 1-based; (1, 1) = not sharded (D-42)
-    allowed_hosts: tuple[str, ...]
-    panel_urls: dict[str, str | None]  # every panel of root.yaml -> its base URL (None = not set)
+    allowed_hosts: tuple[str, ...]  # exactly the hosts of the panel and API URLs of root.yaml (D-56)
+    panel_urls: dict[str, str | None]  # every panel of root.yaml -> its UI base URL (None = not set)
+    api_urls: dict[str, str | None]  # every API of root.yaml -> its base URL (None = not set)
     db: DbSettings | None
     overrides: dict[str, str] = field(default_factory=dict)
     update_baselines: bool = False  # SG_UPDATE_BASELINES: this run rewrites visual baselines
@@ -55,6 +61,11 @@ class Settings:
     @property
     def config_dir(self) -> Path:
         return self.root_dir / "config"
+
+    @property
+    def timing(self) -> Timing:
+        """How the framework waits and looks, in ms (root.yaml defaults.timing_ms)."""
+        return self.root.defaults.timing_ms
 
     def is_set(self, name: str) -> bool:
         """Is this .env key set (non-empty)? For preflight checks: names only, never values."""
@@ -76,8 +87,27 @@ class Settings:
             raise ConfigError(f"unknown panel '{panel}' (panels in root.yaml: {', '.join(self.panels)})")
         url = self.panel_urls[panel]
         if url is None:
-            env_name = self.root.environments[self.environment].panels[panel]
-            raise ConfigError(f"no URL for the {panel} panel (set {env_name} in .env)")
+            raise ConfigError(
+                f"no URL for the {panel} panel yet (set environments.{self.environment}.panels.{panel} "
+                "in config/root.yaml)"
+            )
+        return url
+
+    @property
+    def apis(self) -> tuple[str, ...]:
+        """The product's APIs, from root.yaml (D-56)."""
+        return tuple(self.api_urls)
+
+    def api_url(self, api: str) -> str:
+        """The base URL of an API; ConfigError when the API is unknown or its URL is not set."""
+        if api not in self.api_urls:
+            raise ConfigError(f"unknown API '{api}' (apis in root.yaml: {', '.join(self.apis)})")
+        url = self.api_urls[api]
+        if url is None:
+            raise ConfigError(
+                f"no URL for the {api} API yet "
+                f"(set environments.{self.environment}.apis.{api} in config/root.yaml)"
+            )
         return url
 
     def setup_for(self, module: str) -> str:
@@ -104,20 +134,47 @@ def find_root(start: Path | None = None) -> Path:
     raise ConfigError("cannot find the repo root (no config/root.yaml above the current folder)")
 
 
-def _read_yaml(path: Path) -> object:
+def read_yaml(path: Path) -> Any:
+    """THE reader of config YAML (root.yaml holds test accounts, D-56). A mistake gives the file,
+    line and column only: never PyYAML's text, which can quote the line or a value (an unquoted
+    `*password` is read as an alias and named in the error). `from None`: no chained error."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as exc:
-        raise ConfigError(f"config file missing: {path.name}") from exc
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ConfigError(f"config file missing: {path.name}") from None
+    try:
+        return yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise ConfigError(f"invalid YAML in {path.name}: {exc}") from exc
+        mark = getattr(exc, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+        raise ConfigError(
+            f"invalid YAML in {path.name}{where} (check the quotes on that line: a password or "
+            "email starting with * ! & or containing : # { } must be in quotes)"
+        ) from None
+
+
+def _where(loc: tuple[int | str, ...]) -> str:
+    """An error's place in the file, cut at an account: anything below it (e.g. a key that is
+    really an email) is a value, never printed."""
+    parts = [str(p) for p in loc]
+    if "accounts" in parts:
+        cut = parts.index("accounts") + _ACCOUNT_DEPTH
+        if len(parts) > cut:
+            parts = [*parts[:cut], "(a key of this account)"]
+    return ".".join(parts) or "(file)"
 
 
 def _parse[M: BaseModel](model: type[M], path: Path) -> M:
+    """Config errors name where and what, never the value (root.yaml holds test accounts, D-56);
+    `from None`: no chained pydantic error with the values in a printed traceback either."""
     try:
-        return model.model_validate(_read_yaml(path))
+        return model.model_validate(read_yaml(path))
     except ValidationError as exc:
-        raise ConfigError(f"{path.name} is invalid:\n{exc}") from exc
+        problems = [
+            f"  {_where(error['loc'])}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        ]
+        raise ConfigError(f"{path.name} is invalid:\n" + "\n".join(problems)) from None
 
 
 def _parse_bool(name: str, raw: str) -> bool:
@@ -129,20 +186,87 @@ def _parse_bool(name: str, raw: str) -> bool:
     raise ConfigError(f"{name} must be true or false")
 
 
-def _hosts(raw: str | None) -> tuple[str, ...]:
-    if raw is None:
-        return ()
-    return tuple(h.strip().lower() for h in raw.split(",") if h.strip())
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})  # local fake apps / a local build: never production
+_MIN_DOMAIN_PARTS = 3  # stg.shipgl.in: a staging subdomain, never a whole site (shipgl.in)
+_PATH_WORDS = ("test", "tests", "sgauto")  # in every test id and path
+_ACCOUNT_DEPTH = 2  # actors.<actor>.accounts.<n>: an account is 2 places below `accounts`
+# a part count alone lets a whole site under a two-part suffix pass (shipglobal.co.in): the
+# domain must also name staging in one of its labels
+_STAGING_LABELS = frozenset({"stg", "staging"})
 
 
-def _url(name: str) -> str | None:
-    value = env.get(name)
-    if value is None:
-        return None
-    parts = urlsplit(value)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ConfigError(f"{name} must be a full http(s) URL")
-    return value.rstrip("/")
+def _on_staging(host: str, domain: str) -> bool:
+    host = host.lower()
+    return host in _LOCAL_HOSTS or host == domain or host.endswith("." + domain)
+
+
+def _staging_domain(name: str, env_cfg: Environment) -> str:
+    domain = env_cfg.staging_domain.strip().lower()
+    labels = [p for p in domain.split(".") if p]
+    if domain.startswith("*") or len(labels) < _MIN_DOMAIN_PARTS or not _STAGING_LABELS & set(labels):
+        raise SafetyViolationError(
+            f"root.yaml {name}: staging_domain '{env_cfg.staging_domain}' must be a staging subdomain "
+            "such as stg.shipgl.in (3 parts or more, one of them stg or staging), never a whole site"
+        )
+    return domain
+
+
+def _urls(name: str, env_cfg: Environment, kind: str, raw_urls: dict[str, str]) -> dict[str, str | None]:
+    """root.yaml panel or API URLs: full http(s) URLs (ConfigError) on staging
+    (SafetyViolationError: a typo or a production URL never loads). "" -> None (not known yet)."""
+    domain = _staging_domain(name, env_cfg)
+    urls: dict[str, str | None] = {}
+    for key, raw in raw_urls.items():
+        url = raw.strip().rstrip("/")
+        if not url:
+            urls[key] = None  # not known yet: fails when a test uses it
+            continue
+        parts = urlsplit(url)
+        if "@" in parts.netloc or "@" in url.split("/", 1)[0]:  # never printed: it holds a login
+            raise ConfigError(
+                f"root.yaml {name}: {kind} '{key}' URL must not hold a user or password (staging only, "
+                "no login in a URL)"
+            )
+        if parts.scheme not in ("http", "https") or not parts.hostname:  # the URL is never printed
+            raise ConfigError(f"root.yaml {name}: {kind} '{key}' URL must be a full http(s) URL")
+        if not _on_staging(parts.hostname, domain):
+            raise SafetyViolationError(
+                f"root.yaml {name}: {kind} '{key}' host {parts.hostname} is not under staging_domain "
+                f"{domain} (staging only)"
+            )
+        urls[key] = url
+    return urls
+
+
+_BARE_HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
+
+
+def _extra_hosts(name: str, env_cfg: Environment) -> list[str]:
+    """root.yaml extra_hosts: exact staging hosts (no scheme, path, port or wildcard), each under
+    staging_domain (SafetyViolationError otherwise: a wildcard or a production host never loads)."""
+    domain = _staging_domain(name, env_cfg)
+    hosts = []
+    for raw in env_cfg.extra_hosts:
+        host = raw.strip().lower()
+        if "*" in host:
+            raise SafetyViolationError(f"root.yaml {name}: extra_hosts '{raw}': no wildcards (staging only)")
+        if not _BARE_HOST.fullmatch(host):
+            raise ConfigError(
+                f"root.yaml {name}: extra_hosts '{raw}' must be a bare host such as cdn.stg.shipgl.in"
+            )
+        if not _on_staging(host, domain):
+            raise SafetyViolationError(
+                f"root.yaml {name}: extra_hosts '{raw}' is not under staging_domain {domain} (staging only)"
+            )
+        hosts.append(host)
+    return hosts
+
+
+def _allowed_hosts(*url_maps: dict[str, str | None], extra: list[str]) -> tuple[str, ...]:
+    """The hosts tests may open: exactly the hosts of the panel and API URLs, then extra_hosts
+    (all checked to be on staging); never a wildcard, never anything from .env."""
+    hosts = [urlsplit(url).hostname or "" for urls in url_maps for url in urls.values() if url]
+    return tuple(dict.fromkeys(h.lower() for h in [*hosts, *extra] if h))
 
 
 def _db(default_name: str) -> DbSettings | None:
@@ -202,6 +326,47 @@ def _check_panels(panels: tuple[str, ...], actors: ActorsConfig, modules: dict[s
             )
 
 
+def _check_accounts(actors: ActorsConfig, names: frozenset[str]) -> None:
+    """root.yaml actors (D-56): a pool never lists one account twice (two tests would share
+    it), and `must_differ_from` names a real actor that never shares an account with this one
+    (maker / checker). Emails are never printed. A password is long enough to be redacted and
+    is no name the framework uses (redaction would blank that name in every id, path, report)."""
+    for name, actor in actors.actors.items():
+        for n, login in enumerate(actor.accounts, start=1):
+            if 0 < len(login.password.get_secret_value().strip()) < env.MIN_SECRET_LEN:
+                raise ConfigError(
+                    f"root.yaml actors: actor '{name}' account {n}: password shorter than "
+                    f"{env.MIN_SECRET_LEN} characters (it could not be hidden in logs and reports)"
+                )
+            if login.password.get_secret_value().strip().lower() in names:
+                raise ConfigError(
+                    f"root.yaml actors: actor '{name}' account {n}: password is a name the framework "
+                    "uses (a panel, API, actor, module or marker): hiding it would blank that name"
+                )
+        emails = [a.email.strip().lower() for a in actor.accounts if a.email.strip()]
+        if len(emails) != len(set(emails)):
+            raise ConfigError(f"root.yaml actors: actor '{name}' lists the same account twice")
+        other = actor.must_differ_from
+        if other is None:
+            continue
+        if other not in actors.actors or other == name:
+            raise ConfigError(f"root.yaml actors: actor '{name}' must_differ_from unknown actor '{other}'")
+        theirs = {a.email.strip().lower() for a in actors.actors[other].accounts if a.email.strip()}
+        if theirs & set(emails):
+            raise ConfigError(
+                f"root.yaml actors: actor '{name}' shares an account with '{other}' (must_differ_from): "
+                "a maker / checker test would pass on one account"
+            )
+
+
+def _framework_names(
+    root_cfg: RootConfig, actors: ActorsConfig, modules: dict[str, ModuleConfig]
+) -> frozenset[str]:
+    """Names that appear in test ids, paths and reports: never usable as a secret."""
+    panels = {p for e in root_cfg.environments.values() for p in (*e.panels, *e.apis)}
+    return frozenset(n.lower() for n in (*panels, *actors.actors, *modules, *RESERVED_MARKERS, *_PATH_WORDS))
+
+
 def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None) -> Settings:
     """Load everything now (CLI calls this with --env-file). Later calls to settings() reuse it."""
     global _settings  # noqa: PLW0603 (process-wide singleton by design)
@@ -228,14 +393,26 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
     except ValueError as exc:
         raise ConfigError(f"BROWSER_MODE must be one of {[m.value for m in BrowserMode]}") from exc
 
-    actors = _parse(ActorsConfig, config_dir / "actors.yaml")
+    if (config_dir / "actors.yaml").exists():  # D-56: an old file would look used, never be read
+        raise ConfigError(
+            "config/actors.yaml is no longer read: its actors moved into config/root.yaml (D-56); delete it"
+        )
+    actors = ActorsConfig(actors=root_cfg.actors)
     agent = _parse(AgentConfig, config_dir / "agent.yaml")
-    env.mark_secret(
-        *(name for a in actors.actors.values() for name in (a.user_env, a.pool_env, a.password_env) if name),
-        agent.memory.dsn_env,
-    )
     modules = _modules(config_dir)
+    _check_accounts(actors, _framework_names(root_cfg, actors, modules))
+    env.mark_secret(agent.memory.dsn_env)
+    env.add_secret_values(  # test accounts are redacted in logs, reports and prompts like .env secrets
+        *(
+            v
+            for a in actors.actors.values()
+            for login in a.accounts
+            for v in (login.email, login.password.get_secret_value())
+        ),
+    )
     _check_panels(tuple(env_cfg.panels), actors, modules)
+    panel_urls = _urls(environment, env_cfg, "panel", env_cfg.panels)
+    api_urls = _urls(environment, env_cfg, "API", env_cfg.apis)
     _settings = Settings(
         root_dir=root,
         environment=environment,
@@ -250,8 +427,9 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
         browser_mode=browser_mode,
         cdp_url=_cdp_url(env.get("CDP_URL")),
         shard=_shard(env.get("SG_SHARD")),
-        allowed_hosts=_hosts(env.get(env_cfg.allowed_hosts_env)),
-        panel_urls={panel: _url(name) for panel, name in env_cfg.panels.items()},
+        allowed_hosts=_allowed_hosts(panel_urls, api_urls, extra=_extra_hosts(environment, env_cfg)),
+        panel_urls=panel_urls,
+        api_urls=api_urls,
         db=_db(env_cfg.db_name),
         update_baselines=_parse_bool(
             "SG_UPDATE_BASELINES", env.get("SG_UPDATE_BASELINES", "false") or "false"

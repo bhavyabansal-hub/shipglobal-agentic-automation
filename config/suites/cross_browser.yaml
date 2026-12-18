@@ -1,6 +1,6 @@
 name: cross_browser
 include_markers: [sanity]
-exclude_markers: [known_bug]
+exclude_markers: []
 browsers: [chromium, msedge, firefox, webkit]
 workers: 4
 retries: 0

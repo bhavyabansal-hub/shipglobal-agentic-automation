@@ -60,18 +60,17 @@
                               recovery · human · memory · report)
                orchestrator   preflight → plan → auth → provision → execute → report
   SETUP        provisioners   "3 packed orders": UI cook / API cook, chosen by config
-  UI           ui.actors      admin · approver · vendor (each its own browser context)
+  UI           ui.actors      admin · approver · vendor · franchise (each its own browser context)
                ui.flows       business tasks = the agent's SKILLS
                ui.pages       page objects + locators (fingerprints)
-  SIBLINGS     api (later) · generators · integrations (tcms, mail later)
-  KNOWLEDGE    domain         enums · routes + page signatures · messages · SQL models · oracles ·
-                              known bugs
+  SIBLINGS     api (Phase 8: endpoints catalog + clients per face) · generators · integrations
+  KNOWLEDGE    domain         enums · routes + page signatures · messages · SQL models · oracles
   ENGINE 🔒    core           config · guards · browser · observe · locators · steps · skills ·
                               assist · actions · widgets · visual · db · http · events · state ·
                               wait · reporting
   DATA         config/*.yaml · test_data/ · knowledge/ (approved page maps) · .env (never committed)
-  TESTS        tests/smoke · tests/ui/{admin,vendor,workflows,visual} · tests/unit ·
-               tests/agent_eval · tests/api (later)
+  TESTS        tests/smoke · tests/ui/{admin,vendor,franchise,workflows,visual} · tests/unit ·
+               tests/agent_eval · tests/api/{admin,vendor,franchise,workflows} (Phase 8)
 ```
 
 ### 3.1 Dependency rules (import-linter fails the build)
@@ -96,7 +95,12 @@ interfaces (the **hooks**, §7); the agent implements them and plugs in at start
 orchestrator loads the agent's pytest plugin **by name** (`-p sgauto.agent.pilot`), not by import.
 
 Extra contracts:
-- Admin and vendor page objects are independent (shared parts go to each panel's `common/`).
+- The three faces are independent (D-57): admin, vendor and franchise page objects never import
+  each other (shared parts go to each panel's `common/`); the same for flows, API clients and the
+  endpoint files. `api/<face>` may use only `api/endpoints/<face>.py`; endpoint files import no
+  client. Checked by import-linter, and `test_architecture.py` checks that the contracts and the
+  folders cover exactly the faces of `root.yaml` and that no `/api/vN/` path is written outside
+  `api/endpoints/`.
 - Only `core` (its DB engine) imports `pymysql` (the agent memory uses SQLAlchemy, which loads its
   own driver).
 - `domain`, `generators` and `api` never import `playwright`.
@@ -117,10 +121,10 @@ Extra contracts:
 | `ui.actors` | One class per role, own isolated browser context, exposes module flows | Know about tests |
 | `ui.flows` | A business task over pages, every step a verified `@step` (agent skills) | Assert test expectations |
 | `ui.pages` | How to use one page; locators only in `*_locators.py` | Make business decisions, call the DB |
-| `api` | Later: endpoint catalog + one client function per endpoint | Assert |
+| `api` | Phase 8 (D-57): `endpoints/{admin,vendor,franchise}.py` = the only place API paths live; `{admin,vendor,franchise}/<module>.py` = one client function per endpoint, returns the raw response | Assert; build a URL outside `endpoints/` |
 | `generators` | Builders (unique valid data), matrices (edge cases) | Open a browser or the DB |
 | `integrations` | Optional outside systems (TCMS; mail later) | Break a run when unavailable |
-| `domain` | Product knowledge: enums = DB values, routes + page signatures, messages, SQL models, oracles, known bugs, known popups | Touch the browser |
+| `domain` | Product knowledge: enums = DB values, routes + page signatures, messages, SQL models, oracles, known popups, dangerous interactions | Touch the browser |
 | `core` | Engine + agent hooks (§4, §7) | Know any ShipGlobal page, table or rule |
 | `tests` | What to verify: Arrange → Act → Assert (UI + DB) | Hold locators, SQL, URLs, credentials, sleeps |
 
@@ -144,13 +148,12 @@ shipglobal-agentic-automation/
 ├── README.md
 │
 ├── config/                 # YAML only
-│   ├── root.yaml           # environments, defaults, timeouts, viewport, timezone
-│   ├── actors.yaml         # roles → panel, login route, env-var NAMES, pool
+│   ├── root.yaml           # environments (UI + API URLs), defaults, actors + test accounts (D-56)
 │   ├── agent.yaml          # agent: levels per place, effort per mode, budgets, thresholds, fix mode
 │   ├── modules/            # ONE YAML PER MODULE = its settings: on/off, scripts state,
 │   │                       # setup ui/api, own values (D-50); test cases are the tests (D-51)
-│   ├── suites/             # smoke, sanity, regression, full, cross_browser, known_bugs,
-│   │                       # visual, nightly, explore
+│   ├── suites/             # smoke, sanity, regression, full, cross_browser, visual,
+│   │                       # nightly, explore (no known_bugs suite: D-58)
 │   ├── load/profiles.yaml  # light, normal, peak + thresholds
 │   └── profiles/           # vendor starting states
 │
@@ -181,14 +184,16 @@ shipglobal-agentic-automation/
 │   │   ├── cache/ · state/ · wait/ · utils/
 │   │   ├── events/         # HOOK: typed event bus
 │   │   ├── logging/        # logger + secret redaction
-│   │   └── reporting/      # summary, failure classifier, bug report, JUnit/HTML
-│   ├── domain/             # constants/ (incl. known bugs, known popups), routes/ (+ page
+│   │   └── reporting/      # summary, failure classifier, bug report, JUnit/HTML, bug register
+│   ├── domain/             # constants/ (incl. known popups), routes/ (+ page
 │   │                       # signatures), messages/, db/models/ (one <table>_model.py per table, flat), oracles/ (per module)
 │   ├── ui/
-│   │   ├── pages/{admin,vendor}/{common,<module>}/   # <name>_page.py + <name>_locators.py
-│   │   ├── flows/{admin,vendor}/{common,<module>}/
+│   │   ├── pages/{admin,vendor,franchise}/{common,<module>}/   # <name>_page.py + <name>_locators.py
+│   │   ├── flows/{admin,vendor,franchise}/{common,<module>}/
 │   │   └── actors/
-│   ├── api/{admin,vendor}/  # RESERVED (later)
+│   ├── api/                # Phase 8 (D-57), like the API repo
+│   │   ├── endpoints/      # admin.py · vendor.py · franchise.py: Endpoint(method, path), the ONLY API paths
+│   │   └── {admin,vendor,franchise}/<module>.py   # one function per endpoint
 │   ├── generators/{builders,matrices}/
 │   ├── provisioners/       # per need: ui cook + api cook, same return type
 │   ├── integrations/tcms/  # job client, live publisher, case sync   · mail/ RESERVED
@@ -203,9 +208,9 @@ shipglobal-agentic-automation/
 │   ├── unit/               # framework tests (no browser): architecture guards, core + agent units
 │   ├── agent_eval/         # golden set: recorded failures + expected verdicts (agent accuracy)
 │   ├── smoke/
-│   ├── ui/{admin,vendor,workflows,visual}/
-│   └── api/                # RESERVED (later)
-├── loadtests/              # Locust
+│   ├── ui/{admin,vendor,franchise,workflows,visual}/<module>/
+│   └── api/{admin,vendor,franchise,workflows}/<module>/   # Phase 8: one file per endpoint
+├── loadtests/              # Locust, Phase 9: users per face (admin, vendor, franchise) + mixed
 ├── scripts/ · templates/module/ · test_data/files/ · test_data/baselines/
 ├── docs/                   # this library
 └── (git-ignored) .venv/ · artifacts/<run-id>/ · .auth/ · state/ · logs/
@@ -213,21 +218,24 @@ shipglobal-agentic-automation/
 
 ---
 
-## 5. Combined (admin + vendor) testing
+## 5. Combined testing (admin with vendor or franchise)
 
-- A test asks for actors: `def test_x(admin, approver, vendor): ...`. Each is its own isolated
+Admin is ShipGlobal's own panel; vendor and franchise are customer panels, both managed from the
+one admin panel (D-57). The franchise owner places orders for his customers (data, not actors).
+
+- A test asks for actors: `def test_x(admin, approver, vendor): ...` or `(admin, franchise)`. Each is its own isolated
   Playwright `BrowserContext` with a cached login (storage state). No logging out to switch users.
 - Actors group flows by module: `admin.services.make_live(...)`, `vendor.services.open(...)`.
 - Vendor accounts are leased from a pool, so parallel tests never share a vendor; Jenkins shards
   get separate slices of the pool (`actors-and-sessions.md`).
 - Folders: `tests/ui/admin/<m>` admin only · `tests/ui/vendor/<m>` vendor only ·
-  `tests/ui/workflows/<m>` combined · `tests/ui/workflows/cross_module` several modules.
+  `tests/ui/franchise/<m>` franchise only · `tests/ui/workflows/<m>` combined · `tests/ui/workflows/cross_module` several modules.
 
 ## 6. Suites, markers, parallel runs
 
 - Every test has one level marker (`smoke` / `sanity` / `regression`), its type (`ui`), panel
   (`admin` / `vendor` / `combined`) and module (`services`). Optional: `slow`, `visual`,
-  `known_bug(id)`, `destructive_staging`, `tcms(case_id)`. Markers are registered in
+  `destructive_staging`, `tcms(case_id)`. Never `xfail` / `known_bug` (D-58). Markers are registered in
   `pyproject.toml`; `--strict-markers` rejects unknown ones.
 - A suite is a YAML file in `config/suites/`. Details: `05-testing/test-suites.md`.
 - Parallel: pytest-xdist workers per suite, Jenkins shards, unique data per run, leased accounts.
@@ -257,7 +265,7 @@ Full contracts: `agent-hooks.md`.
 | Pooling | DB connections, test accounts, browser per worker + context per actor |
 | Caching | config, login storage state, last working locator, agent memory snapshot. **Never** data a test asserts on |
 | Facade | actors, the `sgauto.core` public API, agent tools |
-| Factory | actor factory from `config/actors.yaml` |
+| Factory | actor factory from `config/root.yaml` `actors` |
 | Builder | `generators/builders` |
 | Strategy | locator strategies, UI/API cooks, suite profiles, agent modes |
 | Template Method | BasePage, BaseComponent, BaseModel |
@@ -279,7 +287,7 @@ sleeps (ruff bans `time.sleep`).
 
 ## 9. Safety
 
-- **Staging only.** Navigator, HTTP client, agent tools and load tests check `ALLOWED_HOSTS`;
+- **Staging only.** Navigator, HTTP client, agent tools and load tests check the allowed hosts (`root.yaml`, under `staging_domain`, D-56);
   anything else raises `SafetyViolationError` and the run stops (exit 3).
 - **Read-only DB, 7 layers:** `db-access.md`. Data is created through the UI (or, later, the API),
   never by writing to the DB. The agent memory DB is a different database and preflight refuses a
@@ -345,7 +353,8 @@ fail exactly as plain scripts.
 - **DB check:** a static SQL method on the table's model, `domain/db/models/<table>_model.py`.
 - **Test:** right folder + required markers (+ `tcms(case_id)` when the case exists in TCMS).
 - **Suite:** a new YAML in `config/suites/`.
-- **Known bug:** id in `domain/constants/<module>/known_bugs.py` (with its failure signature) +
-  `05-testing/known-bugs.md`; mark the test `known_bug(id)` (strict xfail).
+- **Bug found:** nothing to add: the test fails, the run records it in the bug register
+  (`05-testing/bug-register.md`, D-58 / D-59); `python -m sgauto bugs --module <m>` lists and
+  re-runs them.
 - **Agent mode or tool:** a new file in `agent/modes/` or `agent/tools/`, listed in the mode's tool
   allow-list, with golden-set cases in `tests/agent_eval/` (`03-agent/modes-and-reports.md`).

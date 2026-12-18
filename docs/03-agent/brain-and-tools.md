@@ -58,7 +58,7 @@ live on our machines, so we keep the loop next to them (D-09).
 |---|---|---|
 | 1. Rules | Mode prompt (`prompts/<mode>.md`), golden rules, may / never, confidence rules, output contract | yes |
 | 2. Tools | The mode's tool list (§6) | yes |
-| 3. Module knowledge | Business rules from `docs/04-modules/<m>.md`, oracles (described), known bugs, page map of the module | yes (per module) |
+| 3. Module knowledge | Business rules from `docs/04-modules/<m>.md`, oracles (described), the module's open bugs (bug register), page map of the module | yes (per module) |
 | 4. Task | Goal; the step contract (does / needs / result); the trouble; fingerprint + heal history; the latest observation (accessibility snapshot, visible text, console/network errors); the skills usable on this page; learned paths for this state | no |
 | 5. Turns | Results of its previous tool calls | no |
 
@@ -77,8 +77,8 @@ same engine as the scripts. Every call goes through the guard.
 | `where_am_i(actor)` | Page + state from page signatures | — |
 | `list_candidates(actor, element_key)` | Scored L1 candidates for a broken element | Read-only |
 | `find(actor, locator_spec)` | Tests a locator: count, visible, enabled, unique | Read-only |
-| `run_skill(name, args)` | Runs a registered flow skill | Effect rules; ownership; known-bug bans |
-| `act(actor, action, locator_spec, value?)` | click / fill / select / check / upload / scroll / hover | Verified action; known-bug bans; staging links only |
+| `run_skill(name, args)` | Runs a registered flow skill | Effect rules; ownership; dangerous-interaction bans |
+| `act(actor, action, locator_spec, value?)` | click / fill / select / check / upload / scroll / hover | Verified action; dangerous-interaction bans; staging links only |
 | `navigate(actor, route_name)` | Goes to a named route | Host guard; route must exist in `domain/routes` |
 | `db_check(model_method, args)` | Calls an existing domain model method | SELECT via query runner; no raw SQL |
 | `get_rule(module, rule_id)` | Reads a business rule / oracle description | Read-only |
@@ -115,7 +115,7 @@ merging. If a tool does not exist, the agent cannot do it.
 
 | Field | Meaning |
 |---|---|
-| `verdict` | `use_candidate` · `recovered` · `app_bug` · `known_bug` · `needs_human` · `give_up` |
+| `verdict` | `use_candidate` · `recovered` · `app_bug` · `needs_human` · `give_up` |
 | `candidate` | Locator spec (for `use_candidate`) |
 | `path` | Skills / actions it ran (for `recovered`) |
 | `reasons` | Short list in plain words |

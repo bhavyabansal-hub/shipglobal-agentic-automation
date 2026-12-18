@@ -6,12 +6,17 @@
 
 | Actor | Panel | Used for | Account |
 |---|---|---|---|
-| `admin` | Admin | Creating / configuring things | `ADMIN_USER` / `ADMIN_PASSWORD` |
-| `approver` | Admin | Approving / rejecting (cannot approve own work) | `APPROVER_USER` / `APPROVER_PASSWORD` |
-| `vendor` | Vendor | Seeing / using what admin set up | Leased from the `VENDOR_USERS` pool |
+| `admin` | Admin | Creating / configuring things | one account in `root.yaml` |
+| `approver` | Admin | Approving / rejecting (cannot approve own work: `must_differ_from: admin`) | one account in `root.yaml` |
+| `vendor` | Vendor | Seeing / using what admin set up | leased from its pool (`lease: true`) |
+| `franchise` | Franchise | The franchise owner: onboards his customers, does their KYC, places orders for them (customers are data, not actors, D-57) | one account in `root.yaml` |
 
-Roles and their settings: `config/actors.yaml`; an actor's `panel` must be one of the panels in
-`config/root.yaml` (D-54). Secrets: `.env` only.
+Actors and their staging test accounts: `actors:` in `config/root.yaml` (D-56: test data, still redacted in
+logs, reports and prompts). An actor's `panel` must be one of the panels in `config/root.yaml`
+(D-54). One account, or several with `lease: true`; never the same account twice in a pool;
+`must_differ_from` refuses a shared account (maker / checker). An account not filled in yet fails
+when the actor logs in, never at start-up. The login page is not in config: the module's login
+code passes its route (`login_path=`, from `domain/routes`).
 
 ## 2. Isolation
 
@@ -52,7 +57,7 @@ add their own (`admin.<module>.*`). The actor classes stay small.
   The OS releases it when the process ends, even after a crash, so there are no stale locks.
 - More vendor accounts = more parallel combined tests.
 - Lock files only work on one machine. Jenkins shards on different machines therefore get
-  **separate slices** of `VENDOR_USERS` (shard *i* of *n* takes every *n*-th account, `SG_SHARD=i/n`),
+  **separate slices** of the vendor pool (shard *i* of *n* takes every *n*-th account, `SG_SHARD=i/n`),
   so two machines never lease the same vendor (D-42).
 
 ## 5. Ownership

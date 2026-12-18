@@ -1,4 +1,7 @@
-# Environments and defaults. URLs and credentials come from .env (see .env.example).
+# The one config file of the product (D-56): environments (UI and API URLs), defaults, and
+# actors with their staging test accounts. .env holds only the DB credentials (and, in later
+# phases, real API tokens). Routes are NOT here: UI page routes (the login page too) are in
+# src/sgauto/domain/routes/<module>.py, API endpoints in src/sgauto/api/endpoints/ (D-57).
 defaults:
   environment: staging
   browser: chromium
@@ -12,6 +15,18 @@ defaults:
     navigation: 30000
     toast: 8000
     dialog: 10000
+  # how the framework waits and looks (raise them on a slow staging; never a fixed sleep)
+  timing_ms:
+    poll: 100            # how often a UI wait looks again
+    file_poll: 50        # how often a wait on a local file or lock looks again
+    file_busy: 3000      # how long a file another worker is reading may stay busy (Windows)
+    lease_poll: 500      # how often a test waiting for a free vendor account looks again
+    quick_look: 1000     # one read of an element already found (enabled? value? text?)
+    capture: 5000        # a screenshot or page snapshot taken as evidence
+    scroll: 2000         # bringing an element on screen, or describing it
+    locator_grace: 1000  # how long the first locator strategy gets before a fallback may win
+    result_grace: 2000   # after a step, how long an unsure result may take to become sure
+    settle: 1000         # rows or "last page" must hold still this long (late re-draws)
   # browser sessions (docs/02-architecture/actors-and-sessions.md)
   session:
     chromium_channel: chrome   # use installed Google Chrome; falls back to Playwright's Chromium if missing
@@ -25,14 +40,65 @@ defaults:
     query_timeout_s: 15    # every query is stopped after this
     max_rows: 500          # highest LIMIT a query may use
     idle_s: 300            # idle connections older than this are checked before reuse
+  # run reports and the bug register (docs/05-testing/bug-register.md, D-58)
+  reporting:
+    bugs_dir: artifacts/bugs   # every app bug found, kept across runs: BUGS.md + register.json
+    bugs_lock_wait_s: 60       # how long a run waits while another run writes the register
 
 environments:
   staging:
-    # panels of the product: name -> env var holding its base URL (D-54). Actors, modules and
-    # routes name a panel from this list; a new panel is added here, never in code.
+    # Every URL below must sit under this domain (or be localhost): a typo or a production URL
+    # is refused at start-up. At least 3 parts (stg.shipgl.in), never a whole site.
+    staging_domain: stg.shipgl.in
+    # Panels (D-54): name -> base URL of its UI in the browser. A new panel is added here, never
+    # in code; actors, modules and routes name a panel from this list.
+    # "" = not known yet: only the tests that use it fail, `doctor` warns.
     panels:
-      admin: ADMIN_URL
-      vendor: VENDOR_URL
-    allowed_hosts_env: ALLOWED_HOSTS
+      admin: ""
+      vendor: ""
+      franchise: ""
+    # APIs: name -> base URL the API calls go to (setup through the API, API tests later).
+    apis:
+      admin: "https://bhavya.a.api.stg.shipgl.in"
+      vendor: "https://bhavya.v.api.stg.shipgl.in"
+      franchise: ""
+    # Other staging hosts a panel sends the browser to (e.g. a login or file host), only if one
+    # does: exact hosts under staging_domain, no wildcards, no URLs.
+    extra_hosts: []
+    # The hosts of the URLs above + extra_hosts are the ONLY hosts tests may open (UI and API).
     db_name: qa_1
     read_only_db: true
+
+# Who logs in (D-56): staging TEST accounts (test data, never a real person's own account).
+# Still redacted in logs, reports and agent prompts.
+#   panel             a panel above (its login page is in the module's routes, not here)
+#   role              what the account is in the product (owner, manager, executive ...)
+#   permissions       optional, e.g. [kyc_approve, wallet_raise]
+#   accounts          one account; several only with `lease: true` (a pool: each test leases
+#                     one, parallel tests never share one; Jenkins shards get separate ones)
+#   must_differ_from  never the same account as that actor (maker / checker)
+# email / password "" = not filled yet: that actor's tests fail clearly, `doctor` warns.
+actors:
+  admin:
+    panel: admin
+    role: superuser
+    accounts:
+      - {email: "", password: ""}
+  approver:
+    panel: admin
+    role: manager
+    must_differ_from: admin
+    note: creator cannot approve own work
+    accounts:
+      - {email: "", password: ""}
+  vendor:
+    panel: vendor
+    role: owner
+    lease: true
+    accounts:
+      - {email: "", password: ""}
+  franchise:
+    panel: franchise
+    role: owner
+    accounts:
+      - {email: "", password: ""}

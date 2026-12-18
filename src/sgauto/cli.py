@@ -7,15 +7,15 @@ exit with code 2 and say which phase builds them (docs/01-overview/roadmap.md).
 from __future__ import annotations
 
 import argparse
+import ast
 import keyword
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
-
-EXIT_STAGE_FAILURE = 2
 
 PLANNED: dict[str, tuple[str, str]] = {
     "run": ("Phase 2", "Run a suite or TCMS case ids through the orchestrator."),
@@ -28,7 +28,8 @@ PLANNED: dict[str, tuple[str, str]] = {
         "Phase 5b",
         "Run an AI agent mode: bootstrap, build, triage, fix, explore, visual, read, review, eval.",
     ),
-    "load": ("Phase 6", "Run a Locust load profile."),
+    "load": ("Phase 9", "Run a Locust load profile."),
+    "bugs": ("Phase 1", "List the open app bugs (per module / panel / ui|api) and run their tests again."),
 }
 
 
@@ -76,6 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent.add_argument("--module")
 
+    bugs = sub.add_parser("bugs", help=PLANNED["bugs"][1])
+    bugs.add_argument("--module", help="only this module's bugs")
+    bugs.add_argument("--panel", help="only this panel's bugs (a panel from config/root.yaml)")
+    bugs.add_argument("--layer", choices=["ui", "api"], help="only UI or only API bugs")
+    bugs.add_argument("--rerun", action="store_true", help="run their tests again with pytest")
+
     load = sub.add_parser("load", help=PLANNED["load"][1])
     load.add_argument("--profile", default="light")
     load.add_argument("--env-file")
@@ -96,7 +103,13 @@ def main(argv: list[str] | None = None) -> int:
         return built(args)
     phase, what = PLANNED[args.command]
     print(f"'{args.command}' is not built yet ({phase}): {what}")
-    return EXIT_STAGE_FAILURE
+    return _stage_failure()
+
+
+def _stage_failure() -> int:
+    from sgauto.core import ExitCode  # noqa: PLC0415 - sgauto.core is slow to import: fast --help
+
+    return int(ExitCode.STAGE_FAILURE)
 
 
 def _doctor(args: argparse.Namespace) -> int:
@@ -124,7 +137,7 @@ def _new_module(args: argparse.Namespace) -> int:
         plan = plan_module(args.name, panels=panels)
     except ScaffoldError as exc:
         print(f"new-module: {exc}")
-        return EXIT_STAGE_FAILURE
+        return _stage_failure()
     for path in plan.files:
         print(("would create " if args.dry_run else "create ") + path.relative_to(plan.root).as_posix())
     if not args.dry_run:
@@ -132,7 +145,7 @@ def _new_module(args: argparse.Namespace) -> int:
             write_module(plan)
         except ScaffoldError as exc:
             print(f"new-module: {exc}")
-            return EXIT_STAGE_FAILURE
+            return _stage_failure()
         print(f"module '{plan.module}' created; next: fill docs/04-modules/{plan.module}.md (Business rules)")
     return 0
 
@@ -181,7 +194,7 @@ def plan_module(name: str, *, panels: list[str] | None = None, root: Path | None
         base / "config" / "modules" / f"{name}.yaml": _module_yaml(base, name, chosen),
         base / "docs" / "04-modules" / f"{name}.md": _module_doc(base, name, chosen),
         src / "domain" / "constants" / name / "__init__.py": _doc(
-            f"Enums (= DB / UI values) and known bugs of {title}."
+            f"Enums (= DB / UI values) and dangerous interactions of {title}."
         ),
         src / "domain" / "oracles" / name / "__init__.py": _doc(
             f"Business rules of {title} as code (docs/04-modules/{name}.md §2)."
@@ -302,4 +315,59 @@ def _module_doc(base: Path, name: str, panels: tuple[str, ...]) -> str:
     )
 
 
-BUILT: dict[str, Callable[[argparse.Namespace], int]] = {"doctor": _doctor, "new-module": _new_module}
+def _bugs(args: argparse.Namespace) -> int:
+    """The open app bugs from the bug register (D-58), and running their tests again: a run that
+    finds one again keeps it open, a pass marks it fixed (when the run's report is recorded)."""
+    from sgauto.core import BugRegister, ExitCode, TestLayer, settings  # noqa: PLC0415 - fast --help
+
+    cfg = settings()
+    for kind, value, known in (("module", args.module, cfg.modules), ("panel", args.panel, cfg.panels)):
+        if value is not None and value not in known:  # a typo must never read as "no open bugs"
+            print(f"bugs: unknown {kind} '{value}' (known: {', '.join(sorted(known))})")
+            return int(ExitCode.STAGE_FAILURE)
+    register = BugRegister(cfg.root_dir / cfg.root.defaults.reporting.bugs_dir)
+    layer = TestLayer(args.layer) if args.layer else None
+    found = register.open(module=args.module, panel=args.panel, layer=layer)
+    if not found:
+        print("no open bugs" + "".join(f" {k}={v}" for k, v in vars(args).items() if k in _BUG_FILTERS and v))
+        return int(ExitCode.OK)
+    for bug in found:
+        print(f"[{bug.module or '-'}] {bug.test_id}  ({bug.summary})")
+    print(f"{len(found)} open bug(s); details for developers: {register.page}")
+    if not args.rerun:
+        return int(ExitCode.OK)
+    nodes = list(dict.fromkeys(b.node for b in found))  # a function with several bugs runs once
+    gone = [n for n in nodes if not _runnable(cfg.root_dir, n)]
+    for node in gone:  # pytest would stop at it and run none of the others
+        print(f"cannot run {node}: its test was moved, renamed or deleted (the bug stays open: check it)")
+    if not (nodes := [n for n in nodes if n not in gone]):
+        return int(ExitCode.STAGE_FAILURE)
+    command = [sys.executable, "-m", "pytest", *nodes]
+    code = subprocess.run(command, cwd=cfg.root_dir, check=False).returncode  # ids are repo-relative
+    return code or (int(ExitCode.STAGE_FAILURE) if gone else code)  # a test gone is never green
+
+
+def _runnable(root: Path, node: str) -> bool:
+    """Does the node's file still hold its class / function (`file::Class::test[case]`)?"""
+    file, *names = node.split("::")
+    path = root / file
+    if not path.is_file() or not names:
+        return False
+    body: list[ast.stmt] = ast.parse(path.read_text(encoding="utf-8")).body
+    for name in (*names[:-1], names[-1].split("[", 1)[0]):
+        found = next(
+            (n for n in body if isinstance(n, ast.ClassDef | ast.FunctionDef) and n.name == name), None
+        )
+        if found is None:
+            return False
+        body = found.body
+    return True
+
+
+_BUG_FILTERS = ("module", "panel", "layer")
+
+BUILT: dict[str, Callable[[argparse.Namespace], int]] = {
+    "doctor": _doctor,
+    "new-module": _new_module,
+    "bugs": _bugs,
+}

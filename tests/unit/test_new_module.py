@@ -9,10 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 from sgauto.cli import ScaffoldError, main, plan_module
-from sgauto.core import init_settings, reset_settings
+from sgauto.core import init_settings, read_yaml, reset_settings
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -54,6 +53,7 @@ def test_a_new_module_is_complete_and_valid(repo: Path) -> None:
         "src/sgauto/provisioners/authentication/__init__.py",
         "src/sgauto/ui/pages/admin/authentication/__init__.py",
         "src/sgauto/ui/flows/vendor/authentication/__init__.py",
+        "src/sgauto/ui/pages/franchise/authentication/__init__.py",
         "tests/ui/admin/authentication/__init__.py",
         "tests/ui/__init__.py",
         "tests/ui/workflows/authentication/__init__.py",
@@ -63,7 +63,11 @@ def test_a_new_module_is_complete_and_valid(repo: Path) -> None:
         assert init.read_text(encoding="utf-8").startswith('"""'), f"{init} needs a docstring"
     reset_settings()
     module = init_settings(root_dir=repo).modules["authentication"]  # the config file is valid
-    assert (module.enabled, module.scripts, module.panels) == (False, "none", ["admin", "vendor"])
+    assert (module.enabled, module.scripts, module.panels) == (
+        False,
+        "none",
+        ["admin", "vendor", "franchise"],
+    )
     doc = (repo / "docs" / "04-modules" / "authentication.md").read_text(encoding="utf-8")
     assert "# Module: authentication" in doc and "## 2. Business rules" in doc
     assert "knowledge/bible/authentication.md" in doc
@@ -145,7 +149,7 @@ def test_a_failed_write_leaves_nothing_behind(
 def test_every_panel_in_root_yaml_is_a_marker(pytestconfig: pytest.Config) -> None:
     """D-54: a panel added in config/root.yaml only can be used as a marker (--strict-markers)."""
     markers = {line.split(":")[0] for line in pytestconfig.getini("markers")}
-    root = yaml.safe_load((REPO / "config" / "root.yaml").read_text(encoding="utf-8"))
+    root = read_yaml(REPO / "config" / "root.yaml")
     panels = {p for env in root["environments"].values() for p in env["panels"]}
     assert panels <= markers
 
@@ -153,9 +157,7 @@ def test_every_panel_in_root_yaml_is_a_marker(pytestconfig: pytest.Config) -> No
 def test_a_panel_added_in_root_yaml_only_becomes_a_marker(repo_copy: Path) -> None:
     root_yaml = repo_copy / "config" / "root.yaml"
     root_yaml.write_text(
-        root_yaml.read_text(encoding="utf-8").replace(
-            "vendor: VENDOR_URL", "vendor: VENDOR_URL\n      warehouse: WAREHOUSE_URL"
-        ),
+        root_yaml.read_text(encoding="utf-8").replace("vendor: ''", "vendor: ''\n      warehouse: ''", 1),
         encoding="utf-8",
     )
     spec = importlib.util.spec_from_file_location("root_conftest", REPO / "tests" / "conftest.py")
@@ -165,7 +167,7 @@ def test_a_panel_added_in_root_yaml_only_becomes_a_marker(repo_copy: Path) -> No
     lines: list[str] = []
     fake = SimpleNamespace(addinivalue_line=lambda _name, line: lines.append(line))
     conftest.register_panel_markers(fake, repo_copy)
-    assert {line.split(":")[0] for line in lines} == {"admin", "vendor", "warehouse"}
+    assert {line.split(":")[0] for line in lines} == {"admin", "vendor", "franchise", "warehouse"}
 
 
 def test_a_file_left_half_written_is_removed_too(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -13,7 +13,6 @@ import os
 import re
 import secrets
 import threading
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,9 +20,12 @@ from typing import Any
 
 from sgauto.core.config import env
 from sgauto.core.config.loader import settings
+from sgauto.core.constants import JSON_INDENT
 from sgauto.core.errors import ConfigError, SafetyViolationError
-from sgauto.core.wait import poll_until
+from sgauto.core.utils.file_lock import replace_file, while_busy
 
+_SHORT_TOKEN_BYTES = 2  # random part of a run id / process token (4 hex digits)
+_FILE_TOKEN_BYTES = 4  # random part of a state file name
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{5,63}$")
 _NOT_NAME = re.compile(r"[^a-z0-9]+")
 
@@ -44,7 +46,7 @@ def run_id() -> str:
     if value is None:
         if env.is_set("PYTEST_XDIST_WORKER"):
             raise ConfigError("SG_RUN_ID must be set by the main process before workers start")
-        value = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+        value = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{secrets.token_hex(_SHORT_TOKEN_BYTES)}"
         env.export("SG_RUN_ID", value)  # workers started after this inherit it
     return _checked(value)
 
@@ -62,8 +64,9 @@ def _process_token() -> tuple[str, itertools.count[int]]:
     """A random token + counter for THIS process (new after a fork or a --resume restart)."""
     global _process  # noqa: PLW0603 - one per process by design
     if _process is None or _process[0] != os.getpid():
-        _process = (os.getpid(), secrets.token_hex(2), itertools.count(1))
-    return _process[1], _process[2]
+        _process = (os.getpid(), secrets.token_hex(_SHORT_TOKEN_BYTES), itertools.count(1))
+    _, token, counter = _process
+    return token, counter
 
 
 def unique_name(prefix: str) -> str:
@@ -108,20 +111,8 @@ class RunSnapshot:
     checkpoints: dict[str, Checkpoint]
 
 
-def _retry_on_windows_lock[T](action: Callable[[], T]) -> T:
-    """Windows refuses to replace or open a file another process is reading at that instant
-    (PermissionError). Try again for a moment instead of failing the test."""
-
-    def attempt() -> tuple[T]:
-        return (action(),)
-
-    return poll_until(
-        attempt, timeout_s=3, interval_s=0.05, message="state file busy", retry_on=(PermissionError,)
-    )[0]
-
-
 def _read(path: Path) -> tuple[list[CreatedItem], dict[str, Checkpoint]]:
-    raw = json.loads(_retry_on_windows_lock(lambda: path.read_text(encoding="utf-8")))
+    raw = json.loads(while_busy(lambda: path.read_text(encoding="utf-8"), what="state file"))
     created = [CreatedItem(**item) for item in raw.get("created", [])]
     checkpoints = {k: Checkpoint(**v) for k, v in raw.get("checkpoints", {}).items()}
     return created, checkpoints
@@ -134,7 +125,7 @@ class RunState:
         self.run_dir = folder / f"run-{run}"
         # One file per PROCESS: a forked helper or a --resume restart never overwrites another
         # process's file; load_run() merges them all.
-        self._file = self.run_dir / f"{worker}-{token or secrets.token_hex(4)}.json"
+        self._file = self.run_dir / f"{worker}-{token or secrets.token_hex(_FILE_TOKEN_BYTES)}.json"
         self._lock = threading.Lock()
         self._created: list[CreatedItem] = []
         self._checkpoints: dict[str, Checkpoint] = {}
@@ -204,8 +195,8 @@ class RunState:
             "checkpoints": {k: asdict(v) for k, v in self._checkpoints.items()},
         }
         tmp = self._file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        _retry_on_windows_lock(lambda: tmp.replace(self._file))  # atomic: never half a file
+        tmp.write_text(json.dumps(data, indent=JSON_INDENT), encoding="utf-8")
+        replace_file(tmp, self._file)  # atomic: never half a file
 
 
 def load_run(run: str, folder: Path | None = None) -> RunSnapshot:

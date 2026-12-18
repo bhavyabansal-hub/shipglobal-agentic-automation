@@ -6,7 +6,7 @@ import pytest
 
 from sgauto.core import SafetyViolationError, assert_allowed_host, assert_safe_link, assert_safe_select
 
-ALLOWED = ("admin.stg.example.com", "*.v.stg.example.com")
+ALLOWED = ("admin.stg.example.com", "shop1.v.stg.example.com")
 
 
 @pytest.mark.parametrize(
@@ -28,7 +28,8 @@ def test_allowed_hosts_pass(url: str) -> None:
         "https://app.example.com",  # production-like host
         "https://admin.stg.example.com.evil.com",  # suffix trick
         "https://admin.stg.example.com@evil.com/",  # userinfo trick: real host is evil.com
-        "https://v.stg.example.com",  # wildcard does not match the bare domain
+        "https://v.stg.example.com",  # exact hosts only: never a parent domain
+        "https://shop2.v.stg.example.com",  # ... nor a sibling
         "ftp://admin.stg.example.com",
         "javascript:alert(1)",
         "/relative/path",
@@ -40,8 +41,16 @@ def test_other_hosts_are_refused(url: str) -> None:
         assert_allowed_host(url, ALLOWED)
 
 
+@pytest.mark.parametrize("pattern", ["*.v.stg.example.com", "*", "shop*.v.stg.example.com"])
+def test_a_wildcard_in_the_allowed_hosts_is_refused_never_widened(pattern: str) -> None:
+    """D-56: allowed hosts are exact hosts. A wildcard handed in directly (not from config) is
+    refused, never read as "any subdomain"."""
+    with pytest.raises(SafetyViolationError, match="wildcard"):
+        assert_allowed_host("https://shop1.v.stg.example.com/orders", ("admin.stg.example.com", pattern))
+
+
 def test_empty_allowed_hosts_refuses_everything() -> None:
-    with pytest.raises(SafetyViolationError, match="ALLOWED_HOSTS is empty"):
+    with pytest.raises(SafetyViolationError, match="no allowed hosts"):
         assert_allowed_host("https://admin.stg.example.com", ())
 
 

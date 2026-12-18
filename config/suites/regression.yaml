@@ -1,8 +1,8 @@
 name: regression
 include_markers: [smoke, sanity, regression]
-exclude_markers: [known_bug]
+exclude_markers: []
 browsers: [chromium, msedge]
 workers: 4
-retries: 1
+retries: 0
 timeout_minutes: 120
 agent: false

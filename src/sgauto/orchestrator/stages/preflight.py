@@ -1,8 +1,8 @@
 """Stage 1, preflight (orchestrator.md §2), also behind `python -m sgauto doctor`.
 
-Checks, in order: config + .env load, required .env keys (NAMES only, never values), panel URLs
-are on allowed hosts, the product DB is read-only, the browser starts, and (with the agent) the
-agent keys. `doctor` shows every finding; a run stops at the first `fail`.
+Checks, in order: config + .env load, panel URLs (root.yaml), actor accounts (counted, never
+shown), panel URLs are on allowed hosts, the product DB is read-only, the browser starts, and
+(with the agent) the agent keys. `doctor` shows every finding; a run stops at the first `fail`.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from sgauto.core import (
+    DbError,
     ExitCode,
     SafetyViolationError,
     SessionManager,
@@ -61,7 +62,8 @@ def preflight(
     except SgautoError as exc:
         return [Finding(Level.FAIL, "config", redact(str(exc)), safety=isinstance(exc, SafetyViolationError))]
     findings = [Finding(Level.OK, "config", f"environment '{s.environment}', panels {', '.join(s.panels)}")]
-    findings += _env_keys(s)
+    findings += _panels(s)
+    findings += _actor_keys(s)
     findings += _hosts(s)
     if db:
         findings.append(_guarded("database", lambda: _database(s)))
@@ -83,37 +85,42 @@ def exit_code(findings: list[Finding]) -> ExitCode:
 # --- checks -------------------------------------------------------------------------------------
 
 
-def _env_keys(s: Settings) -> list[Finding]:
-    """Every key a run needs, by NAME. Missing actor keys only warn: an actor nobody uses yet
-    (e.g. approver) must not block the others; its login fails clearly when used."""
-    cfg = s.root.environments[s.environment]
-    needed = {
-        cfg.allowed_hosts_env: "allowed hosts",
-        **{name: f"{p} panel URL" for p, name in cfg.panels.items()},
-    }
-    missing = [f"{name} ({why})" for name, why in needed.items() if not s.is_set(name)]
-    findings = [
-        Finding(Level.FAIL, ".env keys", "missing: " + ", ".join(missing))
-        if missing
-        else Finding(Level.OK, ".env keys", f"{len(needed)} run keys set")
+def _panels(s: Settings) -> list[Finding]:
+    """Panel URLs from root.yaml. A panel without a URL only warns (franchise not known yet must
+    not block admin and vendor, nor an API-only run; a test on it fails clearly); no panel AND no
+    API URL at all fails."""
+    missing = [p for p, url in s.panel_urls.items() if url is None]
+    if len(missing) == len(s.panel_urls) and not any(s.api_urls.values()):
+        return [Finding(Level.FAIL, "urls", "no panel or API URL in config/root.yaml: nothing to test")]
+    return [
+        Finding(Level.WARN, f"{panel} panel", "no URL yet (config/root.yaml): its tests cannot run")
+        for panel in missing
     ]
+
+
+def _actor_keys(s: Settings) -> list[Finding]:
+    """Actor accounts in config/root.yaml, counted (emails never shown). Unfilled ones only
+    warn: an actor nobody uses yet (e.g. approver) must not block the others."""
+    findings: list[Finding] = []
     for actor, a in s.actors.actors.items():
-        keys = [k for k in (a.user_env, a.pool_env, a.password_env) if k]
-        absent = [k for k in keys if not s.is_set(k)]
-        if absent:
-            findings.append(Finding(Level.WARN, f"actor {actor}", f"not set: {', '.join(absent)}"))
+        empty = sum(
+            1 for login in a.accounts if not login.email.strip() or not login.password.get_secret_value()
+        )
+        if empty:
+            detail = f"{empty} of {len(a.accounts)} account(s) not filled in config/root.yaml"
+            findings.append(Finding(Level.WARN, f"actor {actor}", detail))
         else:
-            findings.append(Finding(Level.OK, f"actor {actor}", f"{', '.join(keys)} set"))
+            findings.append(Finding(Level.OK, f"actor {actor}", f"{len(a.accounts)} account(s) set"))
     return findings
 
 
 def _hosts(s: Settings) -> list[Finding]:
     if not s.allowed_hosts:
-        return [Finding(Level.FAIL, "hosts", "ALLOWED_HOSTS is empty: nothing may be opened")]
+        return [Finding(Level.FAIL, "hosts", "no allowed hosts (config/root.yaml): nothing may be opened")]
     findings = []
     for panel, url in s.panel_urls.items():
         if url is None:
-            continue  # reported as a missing key
+            continue  # reported by _panels
         try:
             host = assert_allowed_host(url, s.allowed_hosts)
             findings.append(Finding(Level.OK, f"{panel} panel", f"{host} is allowed"))
@@ -125,12 +132,22 @@ def _hosts(s: Settings) -> list[Finding]:
 
 def _database(s: Settings) -> str:
     if s.db is None:
-        raise _Skip("DB_HOST not set: DB checks skipped (needed from Phase 2)")
+        raise _Warn("DB_HOST not set: DB checks skipped (needed from Phase 2)")
+    where = f"schema '{s.db.name}' on {s.db.host}: connected, every connection read-only"
     try:
-        database().check_read_only()
+        db = database()
+        db.check_read_only()
+        try:
+            extra = db.extra_grants()
+        except DbError:
+            raise _Warn(
+                f"{where}, but could not read the DB user's grants: make sure it is SELECT-only"
+            ) from None
     finally:
         close_database()
-    return f"schema '{s.db.name}' on {s.db.host}: connected, every connection read-only"
+    if extra:
+        raise _Warn(f"{where}, but the DB user can also {', '.join(extra)}: use a SELECT-only user")
+    return f"{where}, DB user SELECT only"
 
 
 def _agent(s: Settings) -> list[Finding]:
@@ -203,15 +220,15 @@ def _plain(name: str) -> str:
     return unquote(name).strip().strip("'\"`").lower()
 
 
-class _Skip(Exception):  # noqa: N818 - a reason, not an error
-    """A check that does not apply yet (a warning, not a failure)."""
+class _Warn(Exception):  # noqa: N818 - a reason, not an error
+    """A check that does not apply yet, or a risk to fix: a warning, not a failure."""
 
 
 def _guarded(check: str, run: Callable[[], str]) -> Finding:
     """Run one check; any error becomes a finding (redacted), never a crash of the doctor."""
     try:
         return Finding(Level.OK, check, run())
-    except _Skip as skip:
+    except _Warn as skip:
         return Finding(Level.WARN, check, str(skip))
     except SafetyViolationError as exc:
         return Finding(Level.FAIL, check, redact(str(exc)), safety=True)

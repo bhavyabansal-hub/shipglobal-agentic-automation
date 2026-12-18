@@ -19,7 +19,7 @@ python -m sgauto load --profile peak                     # Locust
 # config/suites/sanity.yaml
 name: sanity
 include_markers: [smoke, sanity]
-exclude_markers: [known_bug, slow]
+exclude_markers: [slow]
 browsers: [chromium]
 workers: 4
 retries: 0
@@ -32,11 +32,10 @@ agent: false
 | Suite | What runs | When (Jenkins) | Browsers |
 |---|---|---|---|
 | `smoke` | every actor logs in, each module opens, DB reachable | after every deployment, first | chromium |
-| `sanity` | main happy path of every module, admin + vendor | after every deployment, after smoke | chromium |
-| `regression` | everything except known bugs | before release | chromium + msedge |
+| `sanity` | main happy path of every module, admin + vendor + franchise | after every deployment, after smoke | chromium |
+| `regression` | smoke + sanity + regression tests | before release | chromium + msedge |
 | `full` | all incl. `slow` | weekly / pre-release | all 4 |
 | `cross_browser` | `sanity` on all browsers | before release | all 4 |
-| `known_bugs` | only `known_bug` tests | after bug-fix deployments | chromium |
 | `visual` | screenshot comparisons | nightly | chromium + webkit |
 | `nightly` | regression + visual + agent report | every night | all 4 |
 | `explore` | agent explorer (suggestions, no assertions) | on request | chromium |
@@ -46,7 +45,9 @@ agent: false
 
 - Every test: **one level** (`smoke` / `sanity` / `regression`) + `ui` + **panel** (`admin`,
   `vendor`, `combined`) + **module** (`services` …).
-- Optional: `slow`, `visual`, `known_bug(id)`, `destructive_staging`, `tcms(case_id)`.
+- Optional: `slow`, `visual`, `destructive_staging`, `tcms(case_id)`. Never `xfail` / `known_bug`
+  (D-58). After a bug-fix deployment: `python -m sgauto bugs --module <m> --rerun`
+  (`05-testing/bug-register.md`).
 - Markers are registered in `pyproject.toml`; `--strict-markers` fails on unknown ones, and the
   architecture test checks every suite only uses registered markers.
 
@@ -70,5 +71,7 @@ Differences save `<name>-actual.png` and `<name>-diff.png` (changes in red) in `
 
 ## 6. Retries
 
-`retries: 0` by default (retries hide problems). `regression` / `nightly` may use 1; a test that
-passes only on retry is reported as **flaky**.
+`retries: 0` in every suite, always (D-58): a bug that shows only sometimes would pass on a retry
+and mark its open bug fixed. The config loader refuses any other value. A test that fails only
+sometimes fails; whether it is our timing or the app is for the agent's judge (`broken` vs
+`failed`), never a retry.

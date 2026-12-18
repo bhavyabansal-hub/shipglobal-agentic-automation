@@ -1,6 +1,6 @@
 # ShipGlobal Agentic Automation: rules for Claude Code
 
-Self-healing UI automation (admin + vendor panels, staging) with an AI agent on top. Python 3.12 +
+Self-healing UI automation (admin, vendor and franchise panels, staging) with an AI agent on top. Python 3.12 +
 Playwright + pytest. API automation comes later, written fresh in `src/sgauto/api` (D-23).
 
 ## Before any work
@@ -17,13 +17,35 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 - **Core is locked after v1** (v1 = end of Phase 5a, D-39). Changes only through
   `docs/02-architecture/core-contract.md`. Agent hooks: `docs/02-architecture/agent-hooks.md`.
 - **Staging only.** **DB read-only** (SELECT only, never write test data to the DB; use a
-  provisioner through the UI/API). **No secrets** in code, docs, logs or chat; never read `.env`.
+  provisioner through the UI/API). **No real secrets** (DB credentials, API tokens) in code, docs,
+  logs or chat; never read `.env`. Staging test accounts live in `config/root.yaml` (D-56).
 - **One DB model per table** (D-52): `domain/db/models/<table>_model.py` (flat, no subfolders), one `DbModel` class
   with `TABLE = "<table>"`, and its queries read FROM that table only. Checked by the architecture tests.
 - Locators only in `*_locators.py`, as fingerprints; a match must be visible, enabled, unique.
 - No `time.sleep` and no direct `os.getenv` / `os.environ` outside `core/config/env.py` (ruff bans).
-- Every action verifies its effect; every assertion must be able to fail; known bugs are strict xfail.
-- Every test: level + `ui` + panel + module markers (registered in `pyproject.toml`).
+- Every action verifies its effect; every assertion must be able to fail. **No known bugs** (D-58):
+  every bug fails the test with a clear message, never xfail / skip / a known-bug list.
+- Every test: level + `ui` (or `api`) + panel + module markers (registered in `pyproject.toml`).
+
+## Owner's checklist (2026-12-18): check ALL 12 before any work, and again before "done"
+1. **Correct implementation first**: check the full implementation is correct (most important).
+2. **One function = one API call**: every function calls exactly one API endpoint, and every
+   endpoint has exactly one function (`api/endpoints/<face>.py` + `api/<face>/<module>.py`, D-57).
+3. **Strict checks**: every API response is checked strictly (status, body, fields). DB checks are
+   strict too: one connection set per process (singleton `database()`), always closed at exit.
+4. **Fail on anything wrong**: a wrong status code or wrong validation fails the test, always.
+5. **No known bugs**: every bug is a bug; the test fails with a proper message (D-58). Nothing is
+   hidden as expected-to-fail.
+6. **Same coding standards every time** (`docs/05-testing/coding-standards.md`); never change
+   them per change. Every new piece follows them as they are.
+7. **Business logic separate from API calls**: clients only call (and return the response);
+   rules and expected results live in `domain` (oracles, constants) and tests.
+8. **Minimal and clear code**, proper standards.
+9. **Queries only in models** (`domain/db/models/<table>_model.py`, D-52).
+10. **Enums** for every fixed set of values (statuses, roles, codes): never bare strings / numbers.
+11. **No hard-coded values, ever**: values come from config (`config/*.yaml`) or named
+    constants / enums, never a bare literal in logic.
+12. **Never code directly**: plan, check the plan against 1-11, then code, then verify.
 
 ## How to build (owner's rule, 2026-12-17)
 - **One small part at a time**, reviewed before the next (never a whole chunk, then review).
@@ -58,6 +80,62 @@ Playwright + pytest. API automation comes later, written fresh in `src/sgauto/ap
 
 ## Change log
 Newest first.
+
+- 2026-12-18: `/code-review` round 22: 7 findings, all real, fixed test-first (core 0.8.0):
+  expected 401 never re-logs in, redirected non-JSON = session (not app bug), one Windows-safe
+  `replace_file` for every atomic writer (bug register had none), `bugs` refuses unknown
+  module / panel and names tests that are gone, passwords equal to a framework name refused,
+  bug key never redacted, suites never retry (D-58). 13/13 fixes proven. mypy ran on the
+  laptop again: 7 type errors from round 21 (one line in `RunReport.add`), fixed; 0 left.
+
+- 2026-12-18: `/code-review` round 21 of the audit fixes: 7 findings, all real, fixed test-first
+  (core 0.8.0): bug register keyed on the real node id (redacted ids collided) and re-runs use a
+  runnable node from the repo root; non-JSON body = app bug; gateway 502/503/504 = infra;
+  doctor passes an API-only setup; short root.yaml passwords and logins in URLs refused (URL
+  never printed). 16/16 fixes proven (3 weak tests found by the proof, strengthened).
+
+- 2026-12-18: Audit gaps fixed and D-58 built (core 0.8.0), one part at a time, test-first, every
+  fix proven by undoing it (52 mutants caught; 3 equivalent: 2 found redundant code, removed). No known bugs (xfail = broken,
+  refused by checks); D-59 bug register (`artifacts/bugs/BUGS.md` per module for developers,
+  `python -m sgauto bugs --module <m> --rerun`); strict API status (`expect=` HTTPStatus,
+  `UnexpectedStatusError` = app bug); DB closed per pytest session + doctor grants warning; no
+  bare numbers (`defaults.timing_ms`, named constants; checked); one function per endpoint
+  (checked); exact hosts only. Found on the way: `RunReport(...)` constructor outcomes were not
+  redacted. 655 unit tests pass; ruff, import contracts clean; mypy still blocked by Smart App
+  Control.
+
+- 2026-12-18: Owner's 12-point checklist added above (check before any work and before "done").
+  D-58: no known bugs (every bug fails with a clear message; replaces strict xfail). Code changes
+  for D-58 and the audit gaps are planned, not made yet.
+
+- 2026-12-18: `/code-review` round 20: 5 findings (3 important, 2 nits), all real, fixed as classes
+  test-first: one safe config YAML reader `read_yaml` (no PyYAML text, other loads refused),
+  nothing printed below an account, unit tests on a blank root.yaml copy, `staging_domain` needs
+  a stg / staging label. 6/6 fixes proven. Unit tests, ruff, import contracts clean.
+
+- 2026-12-18: Redis keys in `.env.example` (owner: clear the product cache between modules);
+  keys only, nothing reads them until the Redis use is decided. Redis password redaction tested.
+
+- 2026-12-18: D-57 (owner): three faces, admin (company) + vendor + franchise (customers), each
+  with UI, API and load testing. API like the API repo: `api/endpoints/<face>.py` (only place for
+  API paths) + `api/<face>/<module>.py`; `tests/api/<face>/<m>`; franchise customers are data,
+  not actors. Order UI -> API (Phase 8) -> load (moved to Phase 9). Skeleton: franchise pages /
+  flows / UI tests, `api/endpoints/{admin,vendor,franchise}.py`, `api/franchise`,
+  `tests/api/{admin,vendor,franchise,workflows}`; 7 new import contracts (16 kept) and 3
+  architecture checks (faces' folders, contracts cover every face, API paths only in
+  endpoints). 12/12 planted mistakes caught. `/code-review` (round 19): 2 findings, both real,
+  fixed test-first: config errors never print an account value (also no chained error), and
+  `extra_hosts` (exact staging hosts a panel redirects to). 8/8 real mutants caught (1 equivalent).
+
+- 2026-12-18: D-56 (owner): one config file, `.env` only for DB credentials (core 0.7.0).
+  `root.yaml` holds `staging_domain`, UI `panels` and `apis` (admin, vendor, franchise: franchise
+  added as a third panel) and the `actors` with their test accounts (email, password, role,
+  permissions, pool, `must_differ_from`); `actors.yaml` removed. No routes in config: the login
+  page comes from the module's routes (`login_path=`). Guards: allowed hosts = exactly the panel
+  and API hosts, any of them off `staging_domain` = safety stop (exit 3), account values
+  redacted, maker / checker accounts must differ, pools never list an account twice, old keys
+  and a leftover `actors.yaml` refused. 21/21 pieces proven. 596 unit tests pass; ruff, import
+  contracts clean; mypy still blocked by Smart App Control.
 
 - 2026-12-18: Eighteenth and last `/code-review` of Phase 1 (owner: stop after round 18): 4
   findings, fixed as classes, not instances (core 0.6.18): every "end of paging" answer holds

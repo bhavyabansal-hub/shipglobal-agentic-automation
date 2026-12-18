@@ -30,6 +30,8 @@ from sgauto.core.state import artifacts_dir
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _MASK_COLOUR = "#FF00FF"
+_MAX_CHANNEL = 255  # an 8-bit colour channel
+_FADE = 0.7  # how much the diff image fades the unchanged picture
 
 
 @dataclass(frozen=True)
@@ -86,7 +88,7 @@ def compare_screenshot(
     SG_UPDATE_BASELINES=true in Docker and commits it."""
     if not _NAME.fullmatch(name):
         raise ConfigError(f"visual name '{name}' must be lower-case letters, digits, '.', '_' or '-'")
-    if not 0 <= threshold < 1 or not 0 <= pixel_tolerance <= 255:  # noqa: PLR2004
+    if not 0 <= threshold < 1 or not 0 <= pixel_tolerance <= _MAX_CHANNEL:
         raise ConfigError("threshold must be in [0, 1) and pixel_tolerance in [0, 255]")
     baseline = baseline_path(name)
     if updating_baselines():
@@ -149,12 +151,12 @@ def _difference(base: Image.Image, actual: Image.Image, tolerance: int) -> tuple
     worst = per_channel[0]
     for channel in per_channel[1:]:
         worst = ImageChops.lighter(worst, channel)
-    changed = worst.point(lambda v: 255 if v > tolerance else 0)
+    changed = worst.point(lambda v: _MAX_CHANNEL if v > tolerance else 0)
     total = base.size[0] * base.size[1]
-    return changed.histogram()[255] / total, changed
+    return changed.histogram()[_MAX_CHANNEL] / total, changed
 
 
 def _diff_image(actual: Image.Image, changed: Image.Image) -> Image.Image:
-    faded = Image.blend(actual, Image.new("RGB", actual.size, "white"), 0.7)
+    faded = Image.blend(actual, Image.new("RGB", actual.size, "white"), _FADE)
     red = Image.new("RGB", actual.size, "red")
     return Image.composite(red, faded, changed)

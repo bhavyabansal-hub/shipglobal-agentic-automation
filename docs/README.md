@@ -48,7 +48,7 @@ is not written here, it is not decided yet.
 | | `module-builder.md` | Script first; a module with no scripts is tested and scripted by the agent |
 | | `modes-and-reports.md` | Triage, fix, explore, visual, read, review, eval; reports, statuses |
 | `04-modules/` | `README.md`, `_template.md`, `services.md` | How modules work; one file per module |
-| `05-testing/` | `test-cases.md` (the test function is the test case → TCMS), `test-suites.md`, `coding-standards.md`, `known-bugs.md`, `load-testing.md` | |
+| `05-testing/` | `test-cases.md` (the test function is the test case → TCMS), `test-suites.md`, `coding-standards.md`, `bug-register.md`, `load-testing.md` | |
 | `06-operations/` | `setup.md`, `run.md`, `jenkins.md`, `sonarqube.md` | |
 | `07-training/` | `onboarding.md`, `add-a-page.md`, `add-a-test.md`, `add-a-module.md` | How-to guides |
 | `reference/` | `api-repo-architecture.md` | The old API repo (pattern reference only; not moved in, D-23) |

@@ -81,7 +81,9 @@ from sgauto.core.state import artifacts_dir, load_run
 
 
 @pytest.fixture
-def ui(repo_copy: Path, env_file: Callable[[str], Path]) -> Path:
+def ui(
+    repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path], actors: Callable[..., Path]
+) -> Path:
     root = repo_copy / "config" / "root.yaml"
     text = root.read_text(encoding="utf-8")
     for old, new in (
@@ -91,13 +93,9 @@ def ui(repo_copy: Path, env_file: Callable[[str], Path]) -> Path:
     ):
         text = text.replace(old, new)
     root.write_text(text, encoding="utf-8")
-    init_settings(
-        env_file(
-            "ADMIN_URL=http://127.0.0.1:9/admin/\nVENDOR_URL=http://127.0.0.1:9/vendor/\nALLOWED_HOSTS=127.0.0.1\n"
-            "ADMIN_USER=admin.person@example.com\nADMIN_PASSWORD=Sup3r-Secret-Pw\nSG_RUN_ID=test-run-005\n"
-        ),
-        root_dir=repo_copy,
-    )
+    stage(panels={"admin": "http://127.0.0.1:9/admin/", "vendor": "http://127.0.0.1:9/vendor/"})
+    actors(admin=[("admin.person@example.com", "Sup3r-Secret-Pw")])
+    init_settings(env_file("SG_RUN_ID=test-run-005\n"), root_dir=repo_copy)
     return repo_copy
 
 
@@ -280,7 +278,7 @@ def test_routes_build_and_recognise_urls(ui: Path) -> None:
     details = register_route(Route("admin.demo.details", "admin", "demo", "/services/{service_id}"))
     listing = register_route(Route("admin.demo.list", "admin", "demo", "/services/new"))
     assert details.url(service_id="a b/1") == "/services/a%20b%2F1"
-    assert details.matches("http://127.0.0.1:9/admin/services/42?tab=1")  # ADMIN_URL path /admin
+    assert details.matches("http://127.0.0.1:9/admin/services/42?tab=1")  # admin panel URL path /admin
     assert not details.matches("http://127.0.0.1:9/admin/services/42/edit")
     assert not details.matches("http://127.0.0.1:9/vendor/services/42")  # other panel
     assert match_route("http://127.0.0.1:9/admin/services/new").name == "admin.demo.list"  # type: ignore[union-attr]
@@ -807,7 +805,7 @@ class BadgeGonePage(DemoPage):
 
 def test_a_result_that_cannot_be_judged_is_a_broken_step_not_the_app(page: Page, events: list[Any]) -> None:
     """The result's element is missing (locator broken after a UI change): nobody looked at the
-    app, so it is never 'result not met' (a failed test, or a green known bug)."""
+    app, so it is never 'result not met' (a failed test)."""
     show(page, FORM)
     with pytest.raises(ActionNotVerifiedError, match="could not be checked") as broke:
         BadgeGonePage(FakeActor(page)).save_badge()  # type: ignore[arg-type]
@@ -1079,21 +1077,23 @@ def test_an_early_answer_never_judges_a_page_that_kept_changing(page: Page) -> N
 
 
 def test_a_panel_url_with_its_default_port_matches_the_browser_url(
-    repo_copy: Path, env_file: Callable[[str], Path]
+    repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path]
 ) -> None:
-    init_settings(
-        env_file(
-            "ADMIN_URL=https://admin.stg.example.com:443/admin\nVENDOR_URL=http://vendor.stg.example.com:80/\n"
-            "ALLOWED_HOSTS=admin.stg.example.com,vendor.stg.example.com\n"
-        ),
-        root_dir=repo_copy,
+    stage(
+        domain="stg.example.com",
+        apis={"admin": "", "vendor": ""},  # the real staging APIs are not under this test domain
+        panels={
+            "admin": "https://admin.stg.example.com:443/admin",
+            "vendor": "http://vendor.stg.example.com:80/",
+        },
     )
+    init_settings(env_file(""), root_dir=repo_copy)
     admin = Route("admin.demo.port_orders", "admin", "demo", "/orders")
     vendor = Route("vendor.demo.port_orders", "vendor", "demo", "/orders")
     assert admin.matches("https://admin.stg.example.com/admin/orders")
     assert vendor.matches("http://vendor.stg.example.com/orders")
     assert not admin.matches("https://admin.stg.example.com:8443/admin/orders")  # another port
-    # http in .env, the server moves to https (HSTS / 301): still the same page
+    # http in root.yaml, the server moves to https (HSTS / 301): still the same page
     assert vendor.matches("https://vendor.stg.example.com/orders")
     assert not vendor.matches("https://vendor.stg.example.com:8080/orders")
 

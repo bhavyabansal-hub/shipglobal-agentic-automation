@@ -48,12 +48,28 @@ class ResultStatus(StrEnum):
     HEALED = "healed"
     FAILED = "failed"
     BROKEN = "broken"
-    KNOWN_BUG = "known_bug"
     SKIPPED = "skipped"
 
     @property
     def counts_as_pass(self) -> bool:
-        return self in (ResultStatus.PASSED, ResultStatus.HEALED, ResultStatus.KNOWN_BUG)
+        """Only a pass or a verified heal (D-41). No known bugs (D-58): a bug is always red."""
+        return self in (ResultStatus.PASSED, ResultStatus.HEALED)
+
+
+class TestLayer(StrEnum):
+    """What a test drives (its `ui` / `api` marker)."""
+
+    __test__ = False  # not a pytest test class
+
+    UI = "ui"
+    API = "api"
+
+
+class BugStatus(StrEnum):
+    """A bug in the bug register (D-58): open until its test passes, open again if it fails again."""
+
+    OPEN = "open"
+    FIXED = "fixed"
 
 
 class Effect(StrEnum):

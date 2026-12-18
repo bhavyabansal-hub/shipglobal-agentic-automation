@@ -31,9 +31,9 @@ this as the truth, before any script exists (D-51).>
 | Spec | Tags | Covers rules |
 |---|---|---|
 
-## 7. Known bugs
-| ID | Bug | Test | Status |
-|---|---|---|---|
+## 7. Bugs
+No list here (D-58): a bug fails its test and is kept in the bug register
+(`artifacts/bugs/BUGS.md`; `python -m sgauto bugs --module <m>`).
 
 ## 8. Test data and accounts
 <Which vendors, what starting state, what builders.>

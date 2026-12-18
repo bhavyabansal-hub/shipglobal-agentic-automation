@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from sgauto.core.constants.enums import Browser, Level
 
@@ -33,6 +33,21 @@ class Timeouts(Strict):
     dialog: int = Field(gt=0)
 
 
+class Timing(Strict):
+    """How the framework waits and looks, in ms (root.yaml defaults.timing_ms)."""
+
+    poll: int = Field(gt=0)  # how often a UI wait looks again
+    file_poll: int = Field(gt=0)  # how often a wait on a local file or lock looks again
+    file_busy: int = Field(gt=0)  # how long a file another worker reads may stay busy (Windows)
+    lease_poll: int = Field(gt=0)  # how often a test waiting for a pooled account looks again
+    quick_look: int = Field(gt=0)  # one read of an element already found
+    capture: int = Field(gt=0)  # a screenshot or page snapshot taken as evidence
+    scroll: int = Field(gt=0)  # bringing an element on screen, or describing it
+    locator_grace: int = Field(gt=0)  # the first locator strategy's head start over fallbacks
+    result_grace: int = Field(gt=0)  # after a step, how long an unsure result may take
+    settle: int = Field(gt=0)  # rows / "last page" must hold still this long
+
+
 class DbLimits(Strict):
     """Read-only DB engine limits (db-access.md layer 6)."""
 
@@ -52,6 +67,13 @@ class SessionLimits(Strict):
     observer_events: int = Field(ge=10)  # recent browser events kept per actor
 
 
+class Reporting(Strict):
+    """Run reports and the bug register (docs/05-testing/bug-register.md, D-58)."""
+
+    bugs_dir: str = Field(min_length=1)  # repo-relative folder of the bug register
+    bugs_lock_wait_s: float = Field(gt=0)  # how long a run waits for another run's register write
+
+
 class Defaults(Strict):
     environment: str
     browser: Browser
@@ -60,8 +82,10 @@ class Defaults(Strict):
     viewport: Viewport
     server_timezone: str
     timeouts_ms: Timeouts
+    timing_ms: Timing
     db: DbLimits
     session: SessionLimits
+    reporting: Reporting
 
 
 PANEL_NAME = r"^[a-z][a-z0-9_]*$"
@@ -69,17 +93,51 @@ PANEL_NAME = r"^[a-z][a-z0-9_]*$"
 # pytest's built-in ones (a module named `skip` would silently skip all its tests).
 RESERVED_MARKERS = frozenset(
     {
-        "smoke", "sanity", "regression", "ui", "api", "combined", "slow", "visual", "known_bug",
+        "smoke", "sanity", "regression", "ui", "api", "combined", "slow", "visual",
         "destructive_staging", "tcms",
         "skip", "skipif", "xfail", "parametrize", "usefixtures", "filterwarnings",
     }
 )  # fmt: skip
 
 
+# --- root.yaml actors: who logs in (D-56) -----------------------------------------------------
+
+
+class Login(Strict):
+    """One staging test account (D-56: test data, written in root.yaml). "" = not filled yet."""
+
+    email: str
+    password: SecretStr  # never printed (repr shows **********)
+
+
+class Actor(Strict):
+    panel: str  # its login page is in the module's code (domain/routes), not here
+    role: str = ""  # what the account is in the product (owner, manager, executive ...)
+    permissions: list[str] = Field(default_factory=list)  # e.g. [kyc_approve], for tests to read
+    accounts: list[Login] = Field(min_length=1)
+    lease: bool = False  # a pool: each test leases one account, parallel tests never share one
+    must_differ_from: str | None = None  # maker / checker: never the same account as that actor
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _one_or_a_pool(self) -> Actor:
+        if not self.lease and len(self.accounts) != 1:
+            raise ValueError("an actor has one account, or several with lease: true (a pool)")
+        return self
+
+
 class Environment(Strict):
-    # panel name -> env var with its base URL (D-54), e.g. {"admin": "ADMIN_URL"}
+    """One environment of root.yaml (D-56): the UI URL of each panel and the URL of each API.
+    Their hosts are the only hosts tests may open; the loader checks they are all under
+    `staging_domain` (SafetyViolationError otherwise)."""
+
+    staging_domain: str
+    # panel name -> base URL of its UI ("" = not known yet), e.g. {"admin": "https://..."}
     panels: dict[str, str] = Field(min_length=1)
-    allowed_hosts_env: str
+    # API name -> base URL the API calls go to ("" = not known yet), e.g. {"vendor": "https://..."}
+    apis: dict[str, str] = Field(default_factory=dict)
+    # other staging hosts a panel sends the browser to (login, files): exact hosts, no wildcards
+    extra_hosts: list[str] = Field(default_factory=list)
     db_name: str
     read_only_db: Literal[True]  # the product DB is always read-only
 
@@ -87,6 +145,7 @@ class Environment(Strict):
 class RootConfig(Strict):
     defaults: Defaults
     environments: dict[str, Environment]
+    actors: dict[str, Actor]  # staging test accounts (D-56), the same in every environment
 
     @model_validator(mode="after")
     def _default_environment_exists(self) -> RootConfig:
@@ -96,31 +155,12 @@ class RootConfig(Strict):
             bad = [p for p in environment.panels if not re.fullmatch(PANEL_NAME, p)]
             if bad:
                 raise ValueError(f"environment '{name}': panel names must be lower_snake_case, got {bad}")
+            if bad := [a for a in environment.apis if not re.fullmatch(PANEL_NAME, a)]:
+                raise ValueError(f"environment '{name}': API names must be lower_snake_case, got {bad}")
             if taken := sorted(set(environment.panels) & RESERVED_MARKERS):
                 raise ValueError(
                     f"environment '{name}': panels {taken} are taken by a marker of the framework"
                 )
-        return self
-
-
-# --- actors.yaml --------------------------------------------------------------------------------
-
-
-class Actor(Strict):
-    panel: str
-    login_route: str
-    password_env: str
-    user_env: str | None = None
-    pool_env: str | None = None
-    lease: bool = False
-    note: str = ""
-
-    @model_validator(mode="after")
-    def _one_account_source(self) -> Actor:
-        if (self.user_env is None) == (self.pool_env is None):
-            raise ValueError("an actor needs exactly one of user_env or pool_env")
-        if self.lease and self.pool_env is None:
-            raise ValueError("lease: true needs pool_env")
         return self
 
 
@@ -155,9 +195,18 @@ class Suite(Strict):
     exclude_markers: list[str]
     browsers: list[Browser] = Field(min_length=1)
     workers: int = Field(ge=1)
-    retries: int = Field(ge=0)
+    retries: int
     timeout_minutes: int = Field(gt=0)
     agent: bool
+
+    @field_validator("retries")
+    @classmethod
+    def _never_retried(cls, retries: int) -> int:
+        if retries != 0:
+            raise ValueError(
+                "retries must be 0 (D-58: a bug that shows only sometimes would pass on a retry)"
+            )
+        return retries
 
 
 # --- agent.yaml ---------------------------------------------------------------------------------

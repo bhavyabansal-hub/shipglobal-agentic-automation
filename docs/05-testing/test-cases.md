@@ -59,5 +59,5 @@ def test_vendor_submits_valid_kyc(...):
 
 `python -m sgauto tcms-sync` asks pytest for every test (id, name, docstrings, markers, file) and
 sends the list to TCMS. A run started in TCMS for a case id runs the test with that `tcms` id; the
-case gets `passed` / `healed` / `failed` / `broken` / `known_bug` / `skipped`
+case gets `passed` / `healed` / `failed` / `broken` / `skipped`
 (`03-agent/modes-and-reports.md` §5). Cases with no script are created and kept in TCMS as manual.

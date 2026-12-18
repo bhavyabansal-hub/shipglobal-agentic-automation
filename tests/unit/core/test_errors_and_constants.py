@@ -56,7 +56,7 @@ def test_error_codes_are_unique() -> None:
 
 def test_statuses_that_count_as_pass() -> None:
     passing = {s for s in ResultStatus if s.counts_as_pass}
-    assert passing == {ResultStatus.PASSED, ResultStatus.HEALED, ResultStatus.KNOWN_BUG}
+    assert passing == {ResultStatus.PASSED, ResultStatus.HEALED}  # no known bugs (D-58)
 
 
 def test_confidence_icons() -> None:

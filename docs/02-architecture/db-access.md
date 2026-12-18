@@ -9,7 +9,7 @@ The database is used **only to verify** what the UI did. We never change data th
 
 | # | Layer | Where | Stops |
 |---|---|---|---|
-| 1 | DB user has SELECT-only grants | MySQL server | Any write, even if all code fails |
+| 1 | DB user has SELECT-only grants; `doctor` reads them (`SHOW GRANTS`, privilege names only, never a line: MariaDB prints the password hash) and warns on any other right or a role | MySQL server + `Database.extra_grants()` | Any write, even if all code fails |
 | 2 | Each pool connection runs `SET SESSION TRANSACTION READ ONLY`; one statement per call | `core/db` pool | Writes and stacked queries |
 | 3 | SQL guard: one `SELECT` / `WITH … SELECT` only; rejects `;`, comments, `INTO`, `FOR UPDATE`, `LOCK`, `SLEEP`, `BENCHMARK`, all write/DDL keywords | `core/guards` | Wrong or dangerous statements |
 | 4 | Static SQL with `%s` parameters only; no f-strings or `+` in SQL | models + review/lint | SQL injection, string-building typos |
@@ -22,7 +22,8 @@ Database: `qa_1` (`DB_NAME`). Credentials only in `.env` (`DB_*`).
 ## 2. Connection design
 
 - Singleton pool per worker process (pytest-xdist workers are separate processes); small pool,
-  idle timeout. Created lazily (`database()`), closed at worker teardown (`close_database()`).
+  idle timeout. Created lazily (`database()`), closed at the end of every pytest session, each xdist worker too (`close_database()` in
+  `tests/conftest.py` `pytest_sessionfinish`, pass or fail).
   After a fork the pool starts empty (never shares the parent's connections). A worker that never
   asks the DB opens no connection; the whole run uses at most `workers x pool_size` connections.
   `close_database()` also runs automatically at process exit (safety net if teardown is skipped).

@@ -55,7 +55,7 @@ Wizard: Goal → Audience → Channels → Message → Schedule → Safety → S
 - `campaign_channel`, `campaign_approval_log`, `audience_segment`, `audience_condition`,
   `vendor_communication_preference`, `vendor`
 
-## Known bugs (last staging re-test) — tag tests `@known-bug`
+## Bugs open at the last staging re-test (old repo; now: tests fail, bug register, D-58)
 Still open:
 - BE-1: banner keeps showing after vendor reaches goal (first order); goal_status stays 0.
 - NEW: Rolling campaign sent to vendors with goal_status=2 (already reached goal).
@@ -82,7 +82,7 @@ Fixed (keep as regression tests): FE-7, FE-8, FE-9, FE-14, FE-15, FB-1, FB-2, FB
 
 ## Build phases
 1. Scaffold: config, sessions, smartLocator, db, cron, mail helpers, lint/TS.
-2. Marketing suite incl. auto-approval, One-time vs Rolling, banner metrics, known-bug tests.
+2. Marketing suite incl. auto-approval, One-time vs Rolling, banner metrics, tests for the open bugs.
 3. Operations / new-service suite (waiting for service info + code standards from user).
 4. Agent layer + Playwright MCP.
 5. Nightly run, locator health check, HTML report.

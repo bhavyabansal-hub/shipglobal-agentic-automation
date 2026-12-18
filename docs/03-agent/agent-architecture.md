@@ -50,7 +50,7 @@
 | `brain` | Claude loop: builds context, calls the API, runs tool calls through the guard, returns a proposal | tools, guard, prompts | Decide the final verdict or confidence |
 | `prompts` | Versioned system prompts per mode (`<mode>.md`) | — | Hold rules that only live in prompts (rules are code) |
 | `tools` | The agent's hands and eyes: thin wrappers over core, skills, domain models, memory | core, ui.flows (skills), domain | Expose raw SQL, raw URLs, shell or file writes outside allowed paths |
-| `guard` | Checks every tool call before it runs: mode allow-list, host, ownership, skill effect, known-bug bans, budget | core guards, state | Be bypassed: tools are only callable through it |
+| `guard` | Checks every tool call before it runs: mode allow-list, host, ownership, skill effect, dangerous-interaction bans, budget | core guards, state | Be bypassed: tools are only callable through it |
 | `judge` | Deterministic decision table: verdict + confidence from signals | — (pure functions) | Call Claude or the browser |
 | `healer` | L1 candidate scoring against fingerprints; heal records | memory snapshot, core observe | Accept a candidate without core verification |
 | `recovery` | State detector (page signatures) + planner (page graph of read-only skills) + known popups | memory, domain routes, skills | Use data-changing skills |
@@ -85,7 +85,7 @@ Settings per place come from `config/agent.yaml` (`places:` section):
  1. Core: step "Make the service live" → locate GO_LIVE → not found
  2. Core: TroubleRaised event; help desk → pilot.on_trouble(Trouble)
  3. Pilot: ask coordinator "budget left for this test/run?"            (no → GIVE_UP)
- 4. Pilot: known bug signature match? (judge)                           (yes → GIVE_UP, triage marks known_bug)
+ 4. Pilot: a result check failed (the app is wrong)? (judge)           (yes → GIVE_UP: failed, app bug)
  5. Pilot L1: recovery.where_am_i() — right page? popup in the way?
               healer.score(candidates in scope vs fingerprint of GO_LIVE)
  6. Judge: L1 enough? (score ≥ 0.85, unique, gap to second ≥ 0.10) → Resolution(USE_CANDIDATE, L1)
@@ -146,7 +146,7 @@ Settings per place come from `config/agent.yaml` (`places:` section):
 1. Nightly suite runs with `--agent`; place `jenkins` → max level L2.
 2. Two tests healed 🟢, one stopped 🔴 (question kept in the report: "what I would have asked").
 3. Triage classifies all failures; fixer writes one patch (a heal that reached 3 green runs).
-4. Report: passed / healed / real bugs / known bugs / broken / needs you; patches and evidence are
+4. Report: passed / healed / real bugs / broken / needs you; patches and evidence are
    archived as build artifacts. Exit code from the test results (`orchestrator.md` §3).
 
 ## 7. When parts of the agent fail

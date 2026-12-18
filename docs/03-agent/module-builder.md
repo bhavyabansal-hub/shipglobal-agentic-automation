@@ -82,13 +82,13 @@ hand-written module** (it starts from `python -m sgauto new-module <m>`):
 | `ui/flows/`, actor groups | Business tasks as skills with effects |
 | `generators/` | Builders (valid unique data) and matrices (edge cases per form) |
 | `provisioners/` | UI cook for the module's prerequisites |
-| `tests/` | **Deep coverage**: smoke · sanity happy path per panel · combined admin + vendor workflow · regression for every rule · edge-case matrices per form · DB checks · negative and permission cases |
+| `tests/` | **Deep coverage**: smoke · sanity happy path per panel · combined admin + vendor / franchise workflow · regression for every rule · edge-case matrices per form · DB checks · negative and permission cases |
 | `docs/04-modules/<m>.md` | Filled from `_template.md`: rules, pages, flows, tables, coverage |
 
 Then it **proves its own work** before handing it over:
 1. All quality checks pass (ruff, architecture tests, markers).
-2. Every generated test passes **3 runs in a row on 2 browsers** (except tests for suspected bugs,
-   which are marked as proposed known bugs).
+2. Every generated test passes **3 runs in a row on 2 browsers** (except tests that find suspected
+   bugs: they stay failing, with a clear message, and are listed for the owner; never xfail, D-58).
 3. **Every check can fail:** for each assertion, the builder runs it once against a deliberately
    wrong expected value and confirms it fails (no always-true checks).
 4. Coverage table: every rule, page, form and action → which test covers it.

@@ -59,7 +59,6 @@ markers = [
     # extras
     "slow: long waits (cron etc.)",
     "visual: screenshot comparison",
-    "known_bug(bug_id): confirmed bug, expected to fail until fixed",
     "destructive_staging: deletes or ends data the run itself created",
     "tcms(case_id): links the test to a TCMS case",
 ]
@@ -116,10 +115,50 @@ layers = [
     "sgauto.core",
 ]
 
+# --- three faces, never mixed (D-57): admin, vendor, franchise --------------------------
 [[tool.importlinter.contracts]]
-name = "Admin and vendor page objects are independent"
+name = "Faces: admin, vendor and franchise page objects are independent"
 type = "independence"
-modules = ["sgauto.ui.pages.admin", "sgauto.ui.pages.vendor"]
+modules = ["sgauto.ui.pages.admin", "sgauto.ui.pages.vendor", "sgauto.ui.pages.franchise"]
+
+[[tool.importlinter.contracts]]
+name = "Faces: admin, vendor and franchise flows are independent"
+type = "independence"
+modules = ["sgauto.ui.flows.admin", "sgauto.ui.flows.vendor", "sgauto.ui.flows.franchise"]
+
+[[tool.importlinter.contracts]]
+name = "Faces: admin, vendor and franchise API clients are independent"
+type = "independence"
+modules = ["sgauto.api.admin", "sgauto.api.vendor", "sgauto.api.franchise"]
+
+[[tool.importlinter.contracts]]
+name = "Faces: one endpoint file per face, independent"
+type = "independence"
+modules = ["sgauto.api.endpoints.admin", "sgauto.api.endpoints.vendor", "sgauto.api.endpoints.franchise"]
+
+[[tool.importlinter.contracts]]
+name = "Faces: admin API clients use admin endpoints only"
+type = "forbidden"
+source_modules = ["sgauto.api.admin"]
+forbidden_modules = ["sgauto.api.endpoints.vendor", "sgauto.api.endpoints.franchise"]
+
+[[tool.importlinter.contracts]]
+name = "Faces: vendor API clients use vendor endpoints only"
+type = "forbidden"
+source_modules = ["sgauto.api.vendor"]
+forbidden_modules = ["sgauto.api.endpoints.admin", "sgauto.api.endpoints.franchise"]
+
+[[tool.importlinter.contracts]]
+name = "Faces: franchise API clients use franchise endpoints only"
+type = "forbidden"
+source_modules = ["sgauto.api.franchise"]
+forbidden_modules = ["sgauto.api.endpoints.admin", "sgauto.api.endpoints.vendor"]
+
+[[tool.importlinter.contracts]]
+name = "Endpoint files are a leaf: they never import API clients"
+type = "forbidden"
+source_modules = ["sgauto.api.endpoints"]
+forbidden_modules = ["sgauto.api.admin", "sgauto.api.vendor", "sgauto.api.franchise"]
 
 [[tool.importlinter.contracts]]
 name = "Only the core DB engine talks to MySQL"

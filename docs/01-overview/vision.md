@@ -107,7 +107,7 @@ Locators are the most important part. If they are right, everything else works.
  │  Tests · Page objects · Smart locators · Widget helpers    │
  │  Sessions · DB (read-only) · Mail · Waits                  │
  ├───────────────────────────────────────────────────────────┤
- │ Knowledge: CLAUDE.md · business rules · known bugs ·       │
+ │ Knowledge: CLAUDE.md · business rules · bug register ·     │
  │  code standards · locator registry                         │
  └───────────────────────────────────────────────────────────┘
 ```
@@ -125,7 +125,7 @@ Locators are the most important part. If they are right, everything else works.
 
 ## 6. First use case
 **Operations: testing new services before they go live.** The agent and scripts must cover whole
-service changes end to end across admin and vendor panels, in several browsers, with DB checks.
+service changes end to end across the admin, vendor and franchise panels, in several browsers, with DB checks.
 (Marketing is parked; the vendor panel, already well known, is used for the first proof.)
 
 ## 7. Roadmap

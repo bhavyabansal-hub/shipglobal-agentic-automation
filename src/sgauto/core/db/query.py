@@ -9,6 +9,7 @@ from sgauto.core.errors import SafetyViolationError
 from sgauto.core.guards import assert_safe_select
 
 _LOG_WIDTH = 120
+_CUT = "..."
 _STRAY_PERCENT = re.compile(r"%(?!s)")
 # The query must END with: LIMIT <n>  or  LIMIT <n> OFFSET <n | %s>
 _LIMIT = re.compile(r"\bLIMIT\s+(\d+)(?:\s+OFFSET\s+(?:\d+|%s))?\s*$", re.IGNORECASE)
@@ -35,4 +36,4 @@ def check_query(sql: str, params: tuple[Any, ...], max_rows: int) -> None:
 def short(sql: str) -> str:
     """The query for logs: one line, cut. Params are never logged (they may hold personal data)."""
     line = " ".join(sql.split())
-    return line if len(line) <= _LOG_WIDTH else line[: _LOG_WIDTH - 3] + "..."
+    return line if len(line) <= _LOG_WIDTH else line[: _LOG_WIDTH - len(_CUT)] + _CUT

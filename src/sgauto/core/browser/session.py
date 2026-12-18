@@ -26,11 +26,11 @@ from playwright.sync_api import BrowserContext, BrowserType, Error, Page, Playwr
 from sgauto.core.browser.accounts import Account, AccountPool, accounts_for
 from sgauto.core.browser.navigator import Navigator
 from sgauto.core.config.loader import Settings, settings
-from sgauto.core.constants import Browser, BrowserMode
+from sgauto.core.constants import S_PER_H, Browser, BrowserMode, seconds
 from sgauto.core.errors import ConfigError, SessionExpiredError
 from sgauto.core.observe import Observer
 from sgauto.core.state import worker_id
-from sgauto.core.wait import poll_until
+from sgauto.core.utils.file_lock import replace_file
 
 log = logging.getLogger("sgauto.core.browser")
 
@@ -158,7 +158,7 @@ class SessionManager:
     def _account(self, actor: str) -> tuple[Account, Callable[[], None]]:
         cfg = self.s.actors.actors.get(actor)
         if cfg is None:
-            raise ConfigError(f"unknown actor '{actor}' (see config/actors.yaml)")
+            raise ConfigError(f"unknown actor '{actor}' (see config/root.yaml)")
         accounts = accounts_for(actor, self.s)
         if not cfg.lease:
             return accounts[0], lambda: None
@@ -168,6 +168,7 @@ class SessionManager:
                 accounts,
                 self.s.root_dir / ".locks" / actor,
                 wait_s=limits.lease_wait_s,
+                poll_s=seconds(self.s.timing.lease_poll),
             )
             self._pools[actor] = pool
         account = pool.acquire()
@@ -180,7 +181,7 @@ class SessionManager:
         path = self._auth_file(account)
         if not path.is_file():
             return None
-        age_h = (time.time() - path.stat().st_mtime) / 3600
+        age_h = (time.time() - path.stat().st_mtime) / S_PER_H
         return str(path) if age_h <= self.s.root.defaults.session.auth_max_age_h else None
 
     # --- contexts -------------------------------------------------------------------------
@@ -226,13 +227,7 @@ class SessionManager:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.stem}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(context.storage_state()), encoding="utf-8")
-        poll_until(
-            lambda: tmp.replace(path),
-            timeout_s=3,
-            interval_s=0.05,
-            message="saved login file busy",
-            retry_on=(PermissionError,),
-        )
+        replace_file(tmp, path)
 
     def open(
         self,
@@ -240,13 +235,15 @@ class SessionManager:
         *,
         login: LoginFn,
         is_logged_in: CheckFn,
+        login_path: str,
         start_path: str = "/",
         ready: CheckFn | None = None,
     ) -> ActorSession:
-        """An actor with its own context, logged in (saved login reused when still valid)."""
+        """An actor with its own context, logged in (saved login reused when still valid).
+        `login_path`: the panel's login page, from the module's routes (domain/routes, D-56)."""
         cfg = self.s.actors.actors.get(actor)
         if cfg is None:
-            raise ConfigError(f"unknown actor '{actor}' (see config/actors.yaml)")
+            raise ConfigError(f"unknown actor '{actor}' (see config/root.yaml)")
         base_url = self.s.panel_url(cfg.panel)  # ConfigError when its URL is not set
         account, release = self._account(actor)
         context: BrowserContext | None = None
@@ -262,11 +259,11 @@ class SessionManager:
                 keep=self.s.root.defaults.session.observer_events,
                 allowed_hosts=self.s.allowed_hosts,
             )
-            navigator = Navigator(base_url, observer, self.s.allowed_hosts, timeouts.navigation / 1000)
+            navigator = Navigator(base_url, observer, self.s.allowed_hosts, seconds(timeouts.navigation))
             page = context.pages[0] if context.pages else context.new_page()
             navigator.goto(page, start_path)
             if not is_logged_in(page):
-                navigator.goto(page, cfg.login_route)
+                navigator.goto(page, login_path)
                 login(page, account)
                 if not is_logged_in(page):
                     raise SessionExpiredError(f"login failed for actor '{actor}' (account {account.key})")

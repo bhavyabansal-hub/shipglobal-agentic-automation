@@ -24,7 +24,9 @@ from sgauto.core.observe import set_route_namer
 from sgauto.core.steps.checks import Check
 
 _PARAM = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
-_MIN_SIGNATURE, _MAX_SIGNATURE = 2, 5
+_MIN_SIGNATURE = 2
+_MAX_SIGNATURE = 5
+_TEXT_THEN_PARAM = 2  # re.split with one group gives text, param, text, param ...
 
 
 @dataclass(frozen=True)
@@ -52,7 +54,7 @@ class Route:
         if not self.path.startswith("/"):
             raise ConfigError(f"route {self.name}: path must start with '/'")
         pattern = "".join(
-            "[^/]+" if i % 2 else re.escape(part)
+            "[^/]+" if i % _TEXT_THEN_PARAM else re.escape(part)
             for i, part in enumerate(_PARAM.split(self.path.rstrip("/") or "/"))
         )
         object.__setattr__(self, "_regex", re.compile(pattern))
@@ -70,7 +72,7 @@ class Route:
 
     def matches(self, url: str) -> bool:
         """True when the URL is this page: same host and port as the panel's URL, and the path after
-        the panel's base path (e.g. /admin from ADMIN_URL) equals the route path."""
+        the panel's base path (e.g. /admin from the panel's URL in root.yaml) equals the route path."""
         parts = urlsplit(url)
         panel = _panel_url(self.panel)
         if panel is None or (parts.hostname, _port(parts)) != (panel.hostname, _port(panel)):

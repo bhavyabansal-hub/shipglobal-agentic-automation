@@ -2,7 +2,7 @@
 
 > Status: Draft
 
-A **module** is one business area tested end to end across the admin and vendor panels (first:
+A **module** is one business area tested end to end across the admin, vendor and franchise panels (first:
 **authentication**, D-55). Every module follows the same layout and rules.
 
 ## 1. Where a module lives (same name in every layer)

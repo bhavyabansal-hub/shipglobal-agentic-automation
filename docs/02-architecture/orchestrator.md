@@ -21,21 +21,23 @@ python -m sgauto run (--suite <name> | --cases TC-1,TC-2) [--module <m>[,<m2>]]
 | 3 | auth | Logs in each needed actor once, saves storage state | Login fails |
 | 4 | provision | Runs the provisioners the plan needs (UI or API cook) | Prerequisite data can't be created |
 | 5 | execute | Runs pytest with the plan's arguments (Locust for `load`); with `--agent` adds `-p sgauto.agent.pilot` (loaded by name, not imported) | — (test failures are results) |
-| 6 | report | Summary per suite/module/panel; healed / real bugs / known bugs; drift; JUnit + HTML | Report can't be written |
+| 6 | report | Summary per suite/module/panel; healed / real bugs; drift; JUnit + HTML + bugs.md; records the run in the bug register (`05-testing/bug-register.md`) | Report can't be written |
 | 7 | agent | Optional (`--agent`): triage, fixer and agent report (run by the CLI after the orchestrator, `03-agent/modes-and-reports.md`) | — |
 
 Built (Phase 1): stage 1 `orchestrator/stages/preflight.py` (`preflight()` → findings ok / warn /
 fail, `exit_code()`), also behind `python -m sgauto doctor` (shows every finding; key names only,
-never values; `--no-browser`, `--no-db`, `--agent`). Missing actor keys only warn (an actor nobody
+never values; `--no-browser`, `--no-db`, `--agent`). A missing panel URL only warns; no panel AND no API URL fails (an API-only run goes on). Missing actor keys only warn (an actor nobody
 uses yet must not block the others). Exit 3 when a panel URL is not on an allowed host or the
 agent memory's MySQL / MariaDB database is the product schema itself (root.yaml `db_name` or
-`DB_NAME` from .env, any case). In attach mode doctor never closes the person's Chrome.
+`DB_NAME` from .env, any case). In attach mode doctor never closes the person's Chrome. The database check also reads the DB
+user's grants and warns on any right beyond SELECT (or a role it cannot tell), naming the
+privileges only.
 
 ## 3. Exit codes (Jenkins and the runner use them)
 
 | Code | Meaning |
 |---|---|
-| 0 | All selected tests `passed`, `healed` (🟢/🟡, verified by the core) or `known_bug` (D-41) |
+| 0 | All selected tests `passed` or `healed` (🟢/🟡, verified by the core, D-41); no known bugs (D-58) |
 | 1 | Test failures |
 | 2 | Stage failure (config, login, provisioning) or command not built yet |
 | 3 | Safety violation |

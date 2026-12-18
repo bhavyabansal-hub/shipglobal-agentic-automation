@@ -20,6 +20,8 @@ from sgauto.core.errors.errors import (
     SessionExpiredError,
     SgautoError,
     StepSkippedByHuman,
+    UnexpectedBodyError,
+    UnexpectedStatusError,
     WaitTimeoutError,
 )
 
@@ -40,5 +42,7 @@ __all__ = [
     "SessionExpiredError",
     "SgautoError",
     "StepSkippedByHuman",
+    "UnexpectedBodyError",
+    "UnexpectedStatusError",
     "WaitTimeoutError",
 ]

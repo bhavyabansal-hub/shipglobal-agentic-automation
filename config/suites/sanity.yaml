@@ -1,6 +1,6 @@
 name: sanity
 include_markers: [smoke, sanity]
-exclude_markers: [known_bug, slow]
+exclude_markers: [slow]
 browsers: [chromium]
 workers: 4
 retries: 0

@@ -7,6 +7,7 @@ from __future__ import annotations
 import atexit
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any, TypeVar
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from sgauto.core.config.loader import settings
 from sgauto.core.config.models import DbLimits, DbSettings
+from sgauto.core.constants import ms
 from sgauto.core.db.pool import Factory, Pool, mysql_factory
 from sgauto.core.db.query import check_query, short
 from sgauto.core.errors import ConfigError, DbError, SafetyViolationError
@@ -33,6 +35,18 @@ class Row(BaseModel):
 
 
 R = TypeVar("R", bound=Row)
+
+
+_SHOW_GRANTS = "SHOW GRANTS"
+_GRANT = re.compile(r"^GRANT (?P<rights>.+?) ON .*?(?P<option>WITH GRANT OPTION)?\s*$", re.IGNORECASE)
+_COLUMNS = re.compile(r"\s*\([^)]*\)")  # column-level rights: SELECT (`id`, `name`)
+_SELECT_ONLY = frozenset({"SELECT", "USAGE"})  # USAGE = no right at all
+_ROLE = "a role (its rights unknown)"
+_GRANT_OPTION = "GRANT OPTION"
+
+
+def _privileges(rights: str) -> list[str]:
+    return [p.strip().upper() for p in _COLUMNS.sub("", rights).split(",") if p.strip()]
 
 
 class Database:
@@ -53,7 +67,7 @@ class Database:
             if code in _TIMEOUT_CODES:
                 raise DbError(f"query stopped after {self.limits.query_timeout_s}s: {short(sql)}") from exc
             raise DbError(f"database error {code}: {short(sql)}") from exc
-        log.debug("db %d row(s) in %.0f ms: %s", len(rows), (time.monotonic() - started) * 1000, short(sql))
+        log.debug("db %d row(s) in %.0f ms: %s", len(rows), ms(time.monotonic() - started), short(sql))
         return rows
 
     @staticmethod
@@ -81,6 +95,26 @@ class Database:
         name = self.fetch_value("SELECT DATABASE() LIMIT 1")
         if name != self.cfg.name:
             raise SafetyViolationError(f"connected to schema '{name}', expected '{self.cfg.name}'")
+
+    def extra_grants(self) -> list[str]:
+        """Doctor: the DB user's rights beyond SELECT (from SHOW GRANTS), as privilege names only:
+        a grant line is never returned or logged (MariaDB prints the password hash in it). A role
+        or other grant with no `ON` cannot be told and is named as such, never taken as safe."""
+        try:
+            with self.pool.connection() as conn, conn.cursor() as cur:
+                cur.execute(_SHOW_GRANTS)
+                lines = [str(next(iter(row.values()), "")) for row in cur.fetchall()]
+        except pymysql.err.Error as exc:
+            code = exc.args[0] if exc.args else None
+            raise DbError(f"the DB user's grants could not be read (error {code})") from exc
+        extra: list[str] = []
+        for line in lines:
+            found = _GRANT.match(line)
+            rights = _privileges(found["rights"]) if found else [_ROLE]
+            if found and found["option"]:
+                rights.append(_GRANT_OPTION)
+            extra += [r for r in rights if r not in _SELECT_ONLY and r not in extra]
+        return extra
 
     def close(self) -> None:
         self.pool.close()
@@ -112,7 +146,8 @@ def database() -> Database:
 
     Lazy: a worker that never asks the DB opens no connection. At most `defaults.db.pool_size`
     connections per worker, so the whole run uses at most workers x pool_size. Closed by
-    `close_database()` (worker teardown) and, as a safety net, automatically at process exit.
+    `close_database()` at the end of every pytest session (tests/conftest.py, each xdist worker)
+    and, as a safety net, automatically at process exit.
     """
     global _current  # noqa: PLW0603 - one instance per process by design
     with _lock:

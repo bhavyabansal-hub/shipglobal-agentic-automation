@@ -15,6 +15,7 @@ from typing import Protocol
 from playwright.sync_api import Error, Locator, Page
 
 from sgauto.core.config.loader import settings
+from sgauto.core.constants import seconds
 from sgauto.core.errors import ConfigError, WaitTimeoutError
 from sgauto.core.locators import UNKNOWN, Fingerprint, count, probe
 from sgauto.core.observe import redact
@@ -63,7 +64,7 @@ class Check(ABC):
 
 
 def _action_s() -> float:
-    return settings().root.defaults.timeouts_ms.action / 1000
+    return seconds(settings().root.defaults.timeouts_ms.action)
 
 
 def _need_text(value: str, what: str) -> None:
@@ -208,7 +209,7 @@ def enabled(fp: Fingerprint) -> Check:
         has_condition = True
 
         def check_element(self, locator: Locator) -> CheckResult:
-            ok = locator.is_enabled(timeout=1000)
+            ok = locator.is_enabled(timeout=settings().timing.quick_look)
             return CheckResult(ok, "enabled" if ok else "disabled", self.describe())
 
     return _Enabled(fp, f"{_name(fp)} is enabled")
@@ -225,7 +226,7 @@ def has_text(fp: Fingerprint, text: str, *, exact: bool = False) -> Check:
         has_condition = True
 
         def check_element(self, locator: Locator) -> CheckResult:
-            got = " ".join((locator.inner_text(timeout=1000) or "").split())
+            got = " ".join((locator.inner_text(timeout=settings().timing.quick_look) or "").split())
             ok = got == want if exact else want in got
             return CheckResult(ok, _seen(got), self.describe())
 
@@ -237,7 +238,7 @@ def has_value(fp: Fingerprint, value: str) -> Check:
         has_condition = True
 
         def check_element(self, locator: Locator) -> CheckResult:
-            got = locator.input_value(timeout=1000)
+            got = locator.input_value(timeout=settings().timing.quick_look)
             return CheckResult(got == value, _seen(got), self.describe())
 
     return _HasValue(fp, f"{_name(fp)} has value '{value}'")
@@ -250,7 +251,7 @@ def has_attribute(fp: Fingerprint, name: str, value: str) -> Check:
         has_condition = True
 
         def check_element(self, locator: Locator) -> CheckResult:
-            got = locator.get_attribute(name, timeout=1000)
+            got = locator.get_attribute(name, timeout=settings().timing.quick_look)
             return CheckResult(got == value, _seen(f"{name}={got}"), self.describe())
 
     return _HasAttribute(fp, f"{_name(fp)} has {name}='{value}'")
@@ -352,7 +353,7 @@ def toast_shown(text: str) -> Check:
                 poll_until(
                     remember,
                     timeout_s=_action_s(),
-                    interval_s=0.1,
+                    interval_s=seconds(settings().timing.poll),
                     message="toasts before",
                     retry_on=(Error,),
                 )

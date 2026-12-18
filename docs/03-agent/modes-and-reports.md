@@ -29,7 +29,8 @@
 2. Run the judge's table; ask Claude only when the table ends in "needs human" and evidence can
    still be gathered (e.g. a DB check not yet done).
 3. Output per test: `failed` (real bug, with bug report) · `broken` (test broke, with suggestion) ·
-   `known_bug` · `flaky` · `needs you`.
+   `flaky` (it failed in this run and passed in another run: a flag on the result, never a pass;
+   no suite retries, D-58) · `needs you`.
 
 **Fix:** candidates with 3 green runs on 2 browsers → patch + evidence (before/after locator,
 screenshots, drift history, confidence) → `fixes.mode` (`branch` / `pr` / `off`).
@@ -78,7 +79,7 @@ artifacts/<run-id>/agent/
 
 ## 4. The report
 
-1. **Summary:** passed · healed · real bugs · known bugs · broken · flaky · skipped · needs you;
+1. **Summary:** passed · healed · real bugs · broken · flaky · skipped · needs you;
    L0/L1/L2/L3 counts; Claude calls and cost.
 2. **Needs you** (🔴): question, evidence, what was tried.
 3. **Real bugs:** steps, expected, actual, screenshots, DB rows, console/network errors.
@@ -95,8 +96,8 @@ artifacts/<run-id>/agent/
 | `healed` | Passed after a 🟢/🟡 heal or recovery verified by the core | pass (listed in the report, D-41) |
 | `failed` | Real app bug | failure |
 | `broken` | The test broke and could not be healed (incl. 🔴 without a human) | failure |
-| `known_bug` | Failed as expected for a known bug id | pass (strict xfail) |
 | `skipped` | Not run, or skipped by a human (reason attached) | not a pass |
 
-Exit code: 0 when every selected test is `passed`, `healed` or `known_bug`; 1 otherwise
+Exit code: 0 when every selected test is `passed` or `healed`; 1 otherwise (no known bugs, D-58;
+real bugs go to the bug register, `05-testing/bug-register.md`)
 (`02-architecture/orchestrator.md` §3).

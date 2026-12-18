@@ -61,7 +61,7 @@ Use core widget helpers (`from sgauto.core import widgets`), never hand-written 
 `searchable_dropdown` (types all but the last letter, so only a real pick shows the full option),
 `hidden_select`, `set_date` (types and reads back; date or text inputs only, a `date` not a `datetime`; other
 date/time inputs and read-only calendar fields need a module helper), `open_tab` (proves `aria-selected`), `close_dialog`, `press_escape` (`allowed=False` for
-dialogs listed in a module's known bugs), `find_row` (a cell must equal the text exactly, or its own text beside a
+dialogs listed in a module's dangerous interactions), `find_row` (a cell must equal the text exactly, or its own text beside a
 badge; `next_page=` is required (the next button, or `None` for a one-page table, said on
 purpose); `loaded=` is required: the module's own proof that the table finished loading, false
 while ANY page of it loads, page 2 included (e.g. `hidden(L.LOADER)`; a "Showing 1-10 of 57"

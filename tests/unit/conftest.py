@@ -8,10 +8,11 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+import yaml
 from playwright.sync_api import Browser, Error, sync_playwright
 
 from sgauto.core.config import env
-from sgauto.core.config.loader import reset_settings
+from sgauto.core.config.loader import read_yaml, reset_settings
 from sgauto.core.events import reset_bus
 from sgauto.core.locators import reset_locator_memory
 from sgauto.core.state import reset_run_state
@@ -20,9 +21,6 @@ REPO = Path(__file__).resolve().parents[2]
 ENV_KEYS = (
     "SG_ROOT",
     "SG_ENV",
-    "ALLOWED_HOSTS",
-    "ADMIN_URL",
-    "VENDOR_URL",
     "BROWSER",
     "HEADLESS",
     "DB_HOST",
@@ -34,12 +32,8 @@ ENV_KEYS = (
     "DB_SSL_CA",
     "SG_RUN_ID",
     "PYTEST_XDIST_WORKER",
-    "ADMIN_USER",
     "ADMIN_PASSWORD",
-    "APPROVER_USER",
-    "APPROVER_PASSWORD",
     "VENDOR_USERS",
-    "VENDOR_PASSWORD",
     "BROWSER_MODE",
     "CDP_URL",
     "SG_SHARD",
@@ -63,11 +57,71 @@ def _isolated(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     env.reset()
 
 
+def blank_root(data: dict) -> dict:  # type: ignore[type-arg]
+    """root.yaml with every URL, extra host and account emptied: unit tests see only what they
+    set, never the owner's real staging URLs or test accounts (D-56)."""
+    for environment in data["environments"].values():
+        environment["panels"] = dict.fromkeys(environment["panels"], "")
+        environment["apis"] = dict.fromkeys(environment.get("apis", {}), "")
+        environment["extra_hosts"] = []
+    for actor in data["actors"].values():
+        actor["accounts"] = [{"email": "", "password": ""}]
+    return data
+
+
 @pytest.fixture
 def repo_copy(tmp_path: Path) -> Path:
-    """A throwaway repo root with a copy of the real config/ (safe to edit)."""
+    """A throwaway repo root with a copy of the real config/ (safe to edit). Its root.yaml is
+    blanked (`blank_root`) and written in plain block style: tests that edit it as text anchor on
+    that style (e.g. `vendor: ''`), whatever the owner's file looks like."""
     shutil.copytree(REPO / "config", tmp_path / "config")
+    root = tmp_path / "config" / "root.yaml"
+    root.write_text(yaml.safe_dump(blank_root(read_yaml(root)), sort_keys=False), encoding="utf-8")
     return tmp_path
+
+
+@pytest.fixture
+def stage(repo_copy: Path) -> Callable[..., Path]:
+    """Point the staging environment of the test repo copy (root.yaml, D-56) at local fake apps:
+    `stage(panels={"admin": "http://127.0.0.1:9/admin"}, apis={"admin": "http://127.0.0.1"}, domain=...)`.
+    Panels / APIs not named keep their value. Returns the repo copy."""
+
+    def configure(
+        *,
+        panels: dict[str, str] | None = None,
+        apis: dict[str, str] | None = None,
+        domain: str | None = None,
+        extra: list[str] | None = None,
+    ) -> Path:
+        path = repo_copy / "config" / "root.yaml"
+        data = read_yaml(path)
+        staging = data["environments"]["staging"]
+        if domain is not None:
+            staging["staging_domain"] = domain
+        staging["panels"].update(panels or {})
+        staging["apis"].update(apis or {})
+        if extra is not None:
+            staging["extra_hosts"] = extra
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return repo_copy
+
+    return configure
+
+
+@pytest.fixture
+def actors(repo_copy: Path) -> Callable[..., Path]:
+    """Test accounts in the test repo copy's root.yaml `actors:` (D-56):
+    `actors(admin=[("a@x.com", "pw-1")], vendor=[("v1@x.com", "pw"), ("v2@x.com", "pw")])`."""
+
+    def configure(**logins: list[tuple[str, str]]) -> Path:
+        path = repo_copy / "config" / "root.yaml"
+        data = read_yaml(path)
+        for actor, pairs in logins.items():
+            data["actors"][actor]["accounts"] = [{"email": e, "password": p} for e, p in pairs]
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return repo_copy
+
+    return configure
 
 
 @pytest.fixture

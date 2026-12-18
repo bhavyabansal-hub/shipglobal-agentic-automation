@@ -24,13 +24,16 @@ from sgauto.core.widgets import widgets as widgets_module
 
 
 @pytest.fixture
-def page(shared_browser: Browser, repo_copy: Path, env_file: Callable[[str], Path]) -> Iterator[Page]:
+def page(
+    shared_browser: Browser, repo_copy: Path, env_file: Callable[[str], Path], stage: Callable[..., Path]
+) -> Iterator[Page]:
     root = repo_copy / "config" / "root.yaml"
     text = root.read_text(encoding="utf-8")
     for old, new in (("action: 10000", "action: 1500"), ("navigation: 30000", "navigation: 2000")):
         text = text.replace(old, new)
     root.write_text(text.replace("dialog: 10000", "dialog: 1500"), encoding="utf-8")
-    init_settings(env_file("ALLOWED_HOSTS=127.0.0.1\nSG_RUN_ID=test-run-widgets\n"), root_dir=repo_copy)
+    stage(apis={"admin": "http://127.0.0.1"})
+    init_settings(env_file("SG_RUN_ID=test-run-widgets\n"), root_dir=repo_copy)
     context = shared_browser.new_context()
     yield context.new_page()
     context.close()
@@ -117,14 +120,14 @@ DIALOG = Fingerprint(role=("dialog", "Edit"), key="admin.demo.form.EDIT_DIALOG")
 CLOSE = Fingerprint(role=("button", "Close"), scope=Scope(role="dialog", name="Edit"))
 
 
-def test_dialogs_close_by_button_or_escape_unless_escape_is_a_known_bug(page: Page) -> None:
+def test_dialogs_close_by_button_or_escape_unless_escape_breaks_them(page: Page) -> None:
     html = """<div role=dialog aria-label=Edit id=d><button onclick="d.remove()">Close</button></div>
       <script>document.addEventListener('keydown', e => e.key === 'Escape' && d.remove())</script>"""
     page.set_content(html)
     widgets.close_dialog(page, DIALOG, CLOSE)
     assert page.get_by_role("dialog").count() == 0
     page.set_content(html)
-    with pytest.raises(ConfigError, match="known bug"):
+    with pytest.raises(ConfigError, match="Escape breaks it"):
         widgets.press_escape(page, DIALOG, allowed=False)
     widgets.press_escape(page, DIALOG)
     assert page.get_by_role("dialog").count() == 0

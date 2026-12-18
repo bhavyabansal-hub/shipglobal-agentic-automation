@@ -2,6 +2,97 @@
 
 Core is `0.x` until the end of Phase 5a, then v1 and locked (D-39). Newest first.
 
+## 0.8.0 (D-58 no known bugs, D-59 bug register, 2026-12-18)
+- Review round 22 (7 findings, all real, fixed test-first, 13/13 proven):
+  - A call that `expect=`s 401 is never logged in again (negative tests saw 200: false bug).
+  - `HttpResponse.redirected`; `json()` on a redirected non-JSON answer = `SessionExpiredError`
+    (our session), not an app bug.
+  - One Windows-safe file replace, `replace_file` / `while_busy` (`core/utils/file_lock.py`),
+    for every atomic writer: the bug register had none (OneDrive / previewer = crash, bugs
+    lost); run state and saved logins had two copies of it.
+  - `sgauto bugs`: unknown `--module` / `--panel` refused (exit 2); a bug whose test is gone is
+    named, the rest run, the result never green.
+  - Passwords equal to a framework name (panel, API, actor, module, marker, `test(s)`,
+    `sgauto`) refused; `TestOutcome.key` never redacted.
+  - Suites: `retries` must be 0 (D-58); regression / full / nightly set to 0.
+- Review round 21 (7 findings, all real, fixed test-first, 16/16 proven):
+  - Bug register keyed on `TestOutcome.key` (a hash of the REAL node id, set by `RunReport.add`
+    before redaction): redacted ids collide (`test_pay[[secret]]`), so a pass of account B
+    marked account A's bug fixed. `TestOutcome.node` / `Bug.node` = what pytest can run (the id,
+    or its function when the id held a secret); `sgauto bugs --rerun` runs those, once each,
+    from the repo root.
+  - `HttpResponse.json()` on a body that is not JSON = `UnexpectedBodyError` (SG302, app bug).
+  - A staging gateway's 502 / 503 / 504 (not expected) = `HttpError` (infra): an outage never
+    fills the bug register.
+  - doctor fails only with no panel AND no API URL (an API-only setup was always red).
+  - root.yaml: account passwords under 4 characters refused (never redactable); panel / API URLs
+    with a user or password refused, and URL errors never print the URL.
+- D-58: `ResultStatus.KNOWN_BUG`, the `known_bug` marker / parameter / field / report sections,
+  `KNOWN_BUG_FIXED` and the `known_bugs` suite are gone. Only passed / healed count as a pass.
+  `pytest.xfail()` is reported broken (`XFAIL_NOT_ALLOWED`, red), and the architecture tests refuse
+  `xfail` / `known_bug` markers and `pytest.xfail` calls in UI / API / smoke tests.
+- D-59: `BugRegister` (`core/reporting/bugs.py`): every failed test (app bug) kept across runs
+  in `defaults.reporting.bugs_dir` (`BUGS.md` + `register.json`), open until its test passes,
+  reopened when it fails again; read-change-write under an OS lock (`core/utils/file_lock.py`,
+  shared with the account leases). Each run also writes `bugs.md`. `TestOutcome.layer` (ui / api,
+  `TestLayer`), `BugStatus` enum. CLI: `python -m sgauto bugs [--module] [--panel] [--layer]
+  [--rerun]`.
+- Fixed while proving the register: outcomes given to `RunReport(...)`'s constructor were not
+  redacted (only `add()` redacted); now every outcome goes through `add()`.
+- `cli.py`: the `EXIT_STAGE_FAILURE = 2` copy is gone (uses `ExitCode.STAGE_FAILURE`).
+- Strict API answers (owner's checklist 3-4): `HttpClient` `expect=` is required and takes
+  `HTTPStatus` only (a bare number or an empty list = `ConfigError`, before any call). Any other
+  status raises `UnexpectedStatusError` (SG301, an `AppBehaviourError`: failed, recorded as a bug)
+  with method, endpoint, expected and actual status names and the start of the body. `HttpError`
+  now means only "no answer". The 401 refresh uses `HTTPStatus.UNAUTHORIZED`.
+- No bare numbers in logic (checklist 11): waits and looks moved to `root.yaml`
+  `defaults.timing_ms` (poll, file_poll, file_busy, lease_poll, quick_look, capture, scroll,
+  locator_grace, result_grace, settle; `settings().timing`), unit facts to
+  `core/constants/units.py` (`MS_PER_S`, `S_PER_MIN`, `S_PER_H`, `JSON_INDENT`, `OWNER_ONLY`,
+  `seconds()`, `ms()`), the rest named where used; `HTTPStatus` for 400 / 401 / the 2xx range.
+  Architecture test `test_no_hard_coded_numbers_in_logic` (checker tested on its own).
+  `AccountPool(..., poll_s=)` is required. All UI polls are now 100 ms (were 100-200 ms).
+- One function per endpoint (checklist 2): architecture check on `api/<face>/` against
+  `api/endpoints/<face>.py` (one `client.call`, one endpoint per public function; every
+  endpoint used once; raw verbs refused), proven on planted code (the folders are empty until
+  Phase 8).
+- Host guard: exact hosts only. A wildcard in the allowed hosts is refused
+  (`SafetyViolationError`), never read as "any subdomain" (dead since D-56, but a caller could
+  still pass one); `HttpClient` narrowing compares exact hosts.
+- DB: closed at the end of every pytest session (`pytest_sessionfinish` in tests/conftest.py,
+  each xdist worker, pass or fail); `Database.extra_grants()` (SHOW GRANTS, privilege names only)
+  and `doctor` warns when the DB user can do more than SELECT.
+
+## 0.7.0 (D-56: one config file, .env only for DB credentials, 2026-12-18)
+- `root.yaml` is the one config file of the product: environments with `staging_domain`,
+  `panels` (name -> UI base URL; `franchise` added) and `apis` (name -> API base URL: admin,
+  vendor, franchise), plus top-level `actors`. "" = not known yet. `config/actors.yaml` is gone
+  (a leftover one is refused at start-up). Removed: `allowed_hosts_env`, the ADMIN_URL /
+  VENDOR_URL / ALLOWED_HOSTS .env keys, and `allowed_hosts` lists (refused as unknown keys).
+- Allowed hosts = exactly the hosts of the panel and API URLs, plus `extra_hosts` (exact staging
+  hosts a panel redirects to: bare host, no wildcard; review round 19). No wildcards. Each must be under
+  `staging_domain` (3 parts or more) or be localhost: otherwise `SafetyViolationError` (exit 3).
+  `settings().apis` / `settings().api_url(name)` like panels.
+- Actors: `accounts` (email + password, `SecretStr`), `role`, `permissions`, `lease`,
+  `must_differ_from`. No `login_route` (the login page is in the module's routes:
+  `SessionManager.open(..., login_path=)` is required) and no `user_env` / `pool_env` /
+  `password_env` (both refused). One account, or several with `lease: true`; a pool never lists
+  an account twice; maker / checker actors never share one. Account values are redacted
+  (`env.add_secret_values`).
+- Review round 20: `read_yaml` (exported from sgauto.core) is THE config YAML reader: a mistake
+  gives file, line, column and a quoting hint, never PyYAML's text (an unquoted `*pw` / `!pw` was
+  named in it); every other YAML load is refused by an architecture check. Errors below an
+  account say "(a key of this account)", never the key (an email written as a key).
+  `staging_domain` must also have a `stg` / `staging` label (`shipglobal.co.in` passed the part
+  count). Unit tests get a blank copy of root.yaml (no real URL or account).
+- Config errors never print a value (review round 19): pydantic errors as `place: problem`
+  only, YAML errors as line / column + problem (no snippet), both `from None` (no chained error
+  in a traceback). Before, a numeric password, a pool without `lease` or a YAML typo on an
+  account line printed the account.
+- `accounts_for`: an account not filled in -> ConfigError naming the actor, never the email.
+- `doctor`: a panel without URL warns (none at all fails); actors show how many accounts are
+  filled, never which.
+
 ## 0.6.18 (eighteenth and last code review of Phase 1, 2026-12-18)
 - `find_row`: every "no more pages" answer (Next gone OR disabled) must hold still for the
   settle time (a Next enabled by a second, slower request is not the last page).

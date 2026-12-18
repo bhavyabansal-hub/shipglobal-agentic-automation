@@ -60,28 +60,8 @@ def _secrets(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
         (SafetyViolationError("left staging"), {}, ResultStatus.BROKEN, ErrorCategory.SAFETY),
         (StepSkippedByHuman("feature off"), {}, ResultStatus.SKIPPED, ErrorCategory.SKIPPED),
         (None, {"skipped": True}, ResultStatus.SKIPPED, ErrorCategory.SKIPPED),
-        (
-            AssertionError("still wrong"),
-            {"known_bug": "BUG-12"},
-            ResultStatus.KNOWN_BUG,
-            ErrorCategory.APP_BUG,
-        ),
-        (None, {"known_bug": "BUG-12"}, ResultStatus.FAILED, ErrorCategory.RESULT),  # strict xfail
-        (SafetyViolationError("x"), {"known_bug": "BUG-12"}, ResultStatus.BROKEN, ErrorCategory.SAFETY),
-        # a known-bug test that broke for another reason never reached the bug: broken, not green
-        (
-            LocatorNotFoundError("Save gone"),
-            {"known_bug": "BUG-12"},
-            ResultStatus.BROKEN,
-            ErrorCategory.INFRA,
-        ),
-        (ConfigError("bad"), {"known_bug": "BUG-12"}, ResultStatus.BROKEN, ErrorCategory.CONFIG),
-        (RuntimeError("our bug"), {"known_bug": "BUG-12"}, ResultStatus.BROKEN, ErrorCategory.INFRA),
-        (ResultNotMetError("x"), {"known_bug": "BUG-12"}, ResultStatus.KNOWN_BUG, ErrorCategory.APP_BUG),
-        (AppBehaviourError("x"), {"known_bug": "BUG-12"}, ResultStatus.KNOWN_BUG, ErrorCategory.APP_BUG),
         # pytest.fail("total is wrong") is a failed check, like an assert
         (_failed("total is wrong"), {}, ResultStatus.FAILED, ErrorCategory.RESULT),
-        (_failed("total is wrong"), {"known_bug": "BUG-12"}, ResultStatus.KNOWN_BUG, ErrorCategory.APP_BUG),
     ],
 )
 def test_the_classifier_says_what_an_ending_means(
@@ -92,17 +72,25 @@ def test_the_classifier_says_what_an_ending_means(
 
 def test_exit_codes_follow_the_orchestrator_rules() -> None:
     ok = RunReport("r1", [outcome("t::a", "a"), outcome("t::b", "b", heals=1)])
-    ok.add(outcome("t::c", "c", AssertionError("x"), known_bug="BUG-1"))
-    assert ok.exit_code() is ExitCode.OK  # passed + healed + known_bug count as pass (D-41)
+    assert ok.exit_code() is ExitCode.OK  # passed + healed count as pass (D-41); nothing else
     ok.add(outcome("t::d", "d", skipped=True))
     assert ok.exit_code() is ExitCode.TEST_FAILURES  # skipped is not a pass
     ok.add(outcome("t::e", "e", SafetyViolationError("left staging")))
     assert ok.exit_code() is ExitCode.SAFETY_VIOLATION  # safety wins
 
 
-def test_a_known_bug_that_no_longer_fails_is_reported() -> None:
-    result = outcome("t::kb", "kb", known_bug="BUG-7")
-    assert result.status is ResultStatus.FAILED and "BUG-7 did not reproduce" in result.message
+def test_there_are_no_known_bugs_every_bug_fails_the_run() -> None:
+    """D-58: no known-bug list, no strict xfail: a bug is FAILED, the run is red, always."""
+    assert "KNOWN_BUG" not in ResultStatus.__members__
+    assert {s for s in ResultStatus if s.counts_as_pass} == {ResultStatus.PASSED, ResultStatus.HEALED}
+    with pytest.raises(TypeError):
+        outcome("t::kb", "kb", AssertionError("total wrong"), known_bug="BUG-7")
+    with pytest.raises(TypeError):
+        classify(AssertionError("total wrong"), known_bug="BUG-7")  # type: ignore[call-arg]
+    run = RunReport(
+        "r-bug", [outcome("t::ok", "ok"), outcome("t::bug", "bug", AssertionError("total wrong"))]
+    )
+    assert run.exit_code() is ExitCode.TEST_FAILURES
 
 
 def test_every_run_file_is_written_and_has_no_secrets(tmp_path: Path) -> None:
@@ -167,22 +155,12 @@ def test_junit_is_valid_xml_with_colour_codes_and_control_characters() -> None:
     assert "call log: waiting for" in error.text and "\n" in error.text  # newlines kept
 
 
-def test_no_bug_report_for_a_known_bug_that_no_longer_reproduces() -> None:
-    fixed = outcome("t::kb", "kb", known_bug="SG-42")
-    with pytest.raises(ValueError, match="no longer reproduces"):
-        bug_report(fixed, steps=[], expected="", environment="staging")
-    still = outcome("t::kb", "kb", AssertionError("total wrong"), known_bug="SG-42")
-    assert "SG-42" in bug_report(still, steps=["open"], expected="ok", environment="staging")
-
-
 def test_every_report_file_is_redacted(
     tmp_path: Path, repo_copy: Path, env_file: Callable[[str], Path]
 ) -> None:
     """A vendor account in a parametrized test id, a name or an evidence path never reaches a
     report, also for an outcome built without outcome()."""
-    init_settings(
-        env_file("ALLOWED_HOSTS=127.0.0.1\nVENDOR_USERS=vendor.one@acme-test.com\n"), root_dir=repo_copy
-    )
+    init_settings(env_file("VENDOR_USERS=vendor.one@acme-test.com\n"), root_dir=repo_copy)
     report = RunReport("r-redact")
     report.add(outcome("t::test_login[vendor.one@acme-test.com]", "login vendor.one@acme-test.com"))
     report.add(
@@ -204,7 +182,6 @@ def test_every_report_file_is_redacted(
             panel=secret,
             tcms_id=secret,
             error_code=secret,
-            known_bug=secret,
         )
     )
     report.add(  # a list given where a tuple is typed (outcome(**details) is untyped): any container
@@ -225,7 +202,7 @@ def _plain_assert() -> AssertionError:
 
 def test_a_playwright_expect_on_a_missing_element_is_broken_not_the_app(shared_browser: Browser) -> None:
     """Playwright's expect() raises a plain AssertionError when the LOCATOR matches nothing: that
-    is our test breaking, never 'the app is wrong', and never a green known bug."""
+    is our test breaking, never 'the app is wrong'."""
     page = shared_browser.new_page()
     try:
         page.set_content("<p>new layout</p>")
@@ -238,20 +215,20 @@ def test_a_playwright_expect_on_a_missing_element_is_broken_not_the_app(shared_b
     finally:
         page.close()
     assert classify(missing) == (ResultStatus.BROKEN, ErrorCategory.INFRA)
-    assert classify(missing, known_bug="BUG-7") == (ResultStatus.BROKEN, ErrorCategory.INFRA)
     # a plain assert in the test is still the app's result
     assert classify(_plain_assert()) == (ResultStatus.FAILED, ErrorCategory.RESULT)
-    assert classify(_plain_assert(), known_bug="BUG-7") == (ResultStatus.KNOWN_BUG, ErrorCategory.APP_BUG)
 
 
-def test_pytest_xfail_is_not_judged_never_a_failure_or_known_bug() -> None:
-    """pytest.xfail() is pytest's Failed underneath: it must still mean 'not run to a verdict'."""
+def test_pytest_xfail_is_never_green_and_never_hidden() -> None:
+    """D-58: pytest.xfail() would hide a bug: the test is broken (red), with a message saying why.
+    (pytest.xfail is pytest's Failed underneath: never taken for an app result either.)"""
     try:
-        pytest.xfail("environment not ready")
+        pytest.xfail("bug 12 not fixed yet")
     except BaseException as exc:
         xfailed = exc
-    assert classify(xfailed) == (ResultStatus.SKIPPED, ErrorCategory.SKIPPED)
-    assert classify(xfailed, known_bug="BUG-7") == (ResultStatus.SKIPPED, ErrorCategory.SKIPPED)
+    assert classify(xfailed) == (ResultStatus.BROKEN, ErrorCategory.INFRA)
+    result = outcome("t::x", "x", xfailed)
+    assert result.error_code == "XFAIL_NOT_ALLOWED" and "D-58" in result.message
     assert classify(_failed("boom")) == (ResultStatus.FAILED, ErrorCategory.RESULT)  # fail() unchanged
 
 
@@ -275,7 +252,6 @@ def test_an_assert_inside_our_core_or_a_library_is_broken_not_the_app() -> None:
         _assert_raised_in("somelib.x", library),
     ):
         assert classify(error) == (ResultStatus.BROKEN, ErrorCategory.INFRA)
-        assert classify(error, known_bug="BUG-7") == (ResultStatus.BROKEN, ErrorCategory.INFRA)
     in_test = _assert_raised_in("tests.ui.admin.test_orders", "tests/ui/admin/test_orders.py")
     assert classify(in_test) == (ResultStatus.FAILED, ErrorCategory.RESULT)
     installed_ui = str(Path(sysconfig.get_paths()["purelib"]) / "sgauto" / "ui" / "orders_page.py")
@@ -300,7 +276,6 @@ def test_pytest_skip_is_skipped_never_broken() -> None:
     except BaseException as exc:  # pytest's Skipped is a BaseException
         skipped = exc
     assert classify(skipped) == (ResultStatus.SKIPPED, ErrorCategory.SKIPPED)
-    assert classify(skipped, known_bug="BUG-1") == (ResultStatus.SKIPPED, ErrorCategory.SKIPPED)
 
 
 def test_a_proven_missing_row_judges_the_app() -> None:
@@ -309,7 +284,6 @@ def test_a_proven_missing_row_judges_the_app() -> None:
 
     missing = RowNotFoundError("no row with 'ORD-9'")
     assert classify(missing) == (ResultStatus.FAILED, ErrorCategory.RESULT)
-    assert classify(missing, known_bug="BUG-3") == (ResultStatus.KNOWN_BUG, ErrorCategory.APP_BUG)
     assert not isinstance(missing, LocatorNotFoundError)
 
 

@@ -71,5 +71,4 @@ Auth: a token in `TCMS_TOKEN` (`.env` / Jenkins). Endpoint names are proposals u
 | `healed` | Passed after the agent fixed a locator/step (confidence attached) |
 | `failed` | Real app bug (evidence attached) |
 | `broken` | The test itself broke and could not be healed |
-| `known_bug` | Failed as expected for a known bug id |
 | `skipped` | Not run (reason attached) |

@@ -2,12 +2,15 @@
 
 | Word | Meaning |
 |---|---|
-| **Panel** | One face of the product: `admin` panel or `vendor` panel |
+| **Panel** | One face of the product (D-57): `admin` (ShipGlobal's own company panel: orders, shipments, bagging), `vendor` and `franchise` (customer panels). Each has its own API |
+| **Franchise** | A separate account ShipGlobal creates for a vendor (own KYC). The franchise owner onboards his customers, does their KYC and places orders on their behalf |
+| **Franchise customer** | A customer of a franchise owner: data he creates, never logs in (not an actor) |
+| **Endpoint catalog** | `api/endpoints/<face>.py`: the only place API paths live (`Endpoint(method, path)`) |
 | **Module** | One business area tested end to end (first: `services`). Has a folder in every layer |
 | **Layer** | One job in the architecture: core, domain, pages, flows, actors, tests … |
 | **Core** | The locked framework engine in `core/`. No ShipGlobal knowledge |
 | **Domain** | ShipGlobal knowledge in `domain/`: enums, routes, messages, SQL models, oracles |
-| **Actor** | A user role in a test (admin, approver, vendor), each with its own isolated browser session |
+| **Actor** | A user role in a test (admin, approver, vendor, franchise), each with its own isolated browser session |
 | **Flow** | A business task over one or more pages (e.g. "make service live") |
 | **Page object** | Code for one page: `<name>_page.py` (actions) + `<name>_locators.py` (how to find elements) |
 | **Cook** | A provisioner implementation that prepares data through the UI or the API (`data-setup.md`) |
@@ -28,8 +31,8 @@
 | **Account pool** | Shared list of test vendor accounts; each test leases one so tests don't clash |
 | **Heal** | Agent fixes a broken locator (UI changed), never an app bug |
 | **Confidence** | 🟢 sure · 🟡 likely · 🔴 needs a human |
-| **Known bug** | Confirmed bug, tagged `@known-bug`, test expected to fail until fixed |
-| **Staging** | The only environment we test (`ALLOWED_HOSTS`) |
+| **Bug register** | Every app bug the runs found (failed tests), per module, open until its test passes; `BUGS.md` for developers, `sgauto bugs` re-runs them. No known bugs: a bug always fails (D-58, D-59) |
+| **Staging** | The only environment we test (`staging_domain` + panel hosts in `root.yaml`, D-56) |
 | **Ladder (L0–L3)** | How the agent escalates: L0 script → L1 memory → L2 Claude → L3 human |
 | **Pilot** | The agent part inside each test worker; answers the help desk |
 | **Coordinator** | One per run, main process: budgets, memory writer, human channel |
@@ -41,7 +44,7 @@
 | **Effect** | What a skill does to data: read-only, creates, changes, irreversible |
 | **Observer** | Core hook giving the page snapshot, text, console and network errors (redacted) |
 | **Page signature** | URL pattern + key elements + ready check that identify a page |
-| **Judge** | Plain-code decision table: heal / bug / known bug / needs human, and the confidence |
+| **Judge** | Plain-code decision table: heal / bug / needs human, and the confidence |
 | **Guard (agent)** | Checks every agent tool call before it runs |
 | **Learned path** | A human instruction that worked, saved to solve the same state next time |
 | **Golden set** | Recorded troubles with expected verdicts, used to measure agent accuracy |
