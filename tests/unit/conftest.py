@@ -57,15 +57,36 @@ def _isolated(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     env.reset()
 
 
+def _no_login() -> list[dict[str, str]]:
+    return [{"email": "", "password": ""}]
+
+
+def unit_actors() -> dict[str, dict[str, object]]:
+    """The unit tests' OWN actors (one of each kind: a single account, a maker / checker pair, a
+    pool, a third panel), never the owner's: renaming an actor in root.yaml must not break the
+    framework's tests."""
+    return {
+        "admin": {"panel": "admin", "role": "superuser", "accounts": _no_login()},
+        "approver": {
+            "panel": "admin",
+            "role": "manager",
+            "must_differ_from": "admin",
+            "accounts": _no_login(),
+        },
+        "vendor": {"panel": "vendor", "lease": True, "accounts": _no_login()},
+        "franchise": {"panel": "franchise", "accounts": _no_login()},
+    }
+
+
 def blank_root(data: dict) -> dict:  # type: ignore[type-arg]
-    """root.yaml with every URL, extra host and account emptied: unit tests see only what they
-    set, never the owner's real staging URLs or test accounts (D-56)."""
+    """root.yaml with every URL and extra host emptied and the unit tests' own actors: unit
+    tests see only what they set, never the owner's real staging URLs, test accounts or actor
+    names (D-56)."""
     for environment in data["environments"].values():
         environment["panels"] = dict.fromkeys(environment["panels"], "")
         environment["apis"] = dict.fromkeys(environment.get("apis", {}), "")
         environment["extra_hosts"] = []
-    for actor in data["actors"].values():
-        actor["accounts"] = [{"email": "", "password": ""}]
+    data["actors"] = unit_actors()
     return data
 
 

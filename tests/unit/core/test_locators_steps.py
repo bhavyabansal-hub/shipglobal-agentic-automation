@@ -32,6 +32,7 @@ from sgauto.core import (
     TroubleKind,
     bus,
     count_is,
+    enabled,
     has_text,
     has_value,
     hidden,
@@ -50,9 +51,9 @@ from sgauto.core import (
     visible,
 )
 from sgauto.core.actions import verified as verified_actions
-from sgauto.core.assist import MAX_TROUBLES_PER_TEST, AssistContext, current_test
+from sgauto.core.assist import AssistContext, current_test
 from sgauto.core.base import match_route
-from sgauto.core.config.loader import init_settings
+from sgauto.core.config.loader import init_settings, settings
 from sgauto.core.errors import (
     ActionNotVerifiedError,
     AppBehaviourError,
@@ -89,7 +90,6 @@ def ui(
     for old, new in (
         ("action: 10000", "action: 1500"),
         ("navigation: 30000", "navigation: 2000"),
-        ("toast: 8000", "toast: 1500"),
     ):
         text = text.replace(old, new)
     root.write_text(text, encoding="utf-8")
@@ -269,6 +269,33 @@ def test_checks_say_what_they_saw(page: Page) -> None:
     assert both.evaluate(page).ok and "not" in both.describe()
     assert (has_text(status, "Live") | count_is(item, 2)).evaluate(page).ok
     assert url_matches("^about:").evaluate(page).ok
+
+
+def test_a_check_never_passes_on_a_backup_locator_alone(page: Page) -> None:
+    """A check is proof: the login page's <h1>Sign in</h1> must never pass as the dashboard title
+    because the backup css (h1) matches. Only the backup matching = not sure (polled, then
+    broken), never ok, and never "surely absent" for `~` either. The first strategy still passes."""
+    title = Fingerprint(role=("heading", "Dashboard"), css="h1")
+    page.set_content("<h1>Sign in</h1><p>Invalid password</p>")
+    for check in (visible(title), has_text(title, "Sign in"), enabled(title), ~visible(title)):
+        result = check.evaluate(page)
+        assert (result.ok, result.unknown) == (False, True), check.describe()
+        assert "backup" in result.observed or check.describe().startswith("not"), result.observed
+    page.set_content("<h1>Dashboard</h1>")
+    assert visible(title).evaluate(page).ok
+    assert has_text(title, "Dashboard").evaluate(page).ok
+
+
+def test_counting_checks_never_pass_on_a_backup_locator_alone(page: Page) -> None:
+    """D-63 for counts too: 3 rows of ANOTHER table (backup css `tr`) never pass count_is(3), and
+    another dialog behind (backup css) never proves "closed" or "still open"."""
+    rows = Fingerprint(role=("row", "Order"), css="tr")
+    page.set_content("<table><tr><td>a</td></tr><tr><td>b</td></tr><tr><td>c</td></tr></table>")
+    for check in (count_is(rows, 3), hidden(rows)):
+        result = check.evaluate(page)
+        assert (result.ok, result.unknown) == (False, True), check.describe()
+    page.set_content("<table><tr aria-label=Order><td>a</td></tr></table>")
+    assert count_is(rows, 1).evaluate(page).ok
 
 
 # --- routes ---------------------------------------------------------------------------------------
@@ -511,15 +538,48 @@ def test_an_agent_crash_leaves_the_original_error(page: Page) -> None:
         verified.click(page, Fingerprint(role=("button", "Go")))
 
 
-def test_at_most_three_troubles_per_test(page: Page) -> None:
+def test_evidence_that_cannot_be_saved_never_hides_the_original_error(page: Page) -> None:
+    """Evidence is a help, never the result: a full disk or a blocked folder still ends with the
+    real error (here: the button is not there)."""
+    from sgauto.core.state import artifacts_dir  # noqa: PLC0415
+
+    blocked = artifacts_dir() / "troubles"
+    if blocked.is_dir():
+        blocked.rmdir()
+    blocked.write_text("a file where the evidence folder should be", encoding="utf-8")
     page.set_content("<p>empty</p>")
-    agent = Agent(*[Resolution(ResolutionKind.GIVE_UP, level=Level.L1)] * 5)
+    agent = Agent(Resolution(ResolutionKind.GIVE_UP, level=Level.L1))
     set_assist(agent)
-    with track_test("budget-test"):
-        for _ in range(MAX_TROUBLES_PER_TEST + 1):
-            with pytest.raises(LocatorNotFoundError):
-                verified.click(page, Fingerprint(role=("button", "Go")))
-    assert len(agent.troubles) == MAX_TROUBLES_PER_TEST
+    try:
+        with pytest.raises(LocatorNotFoundError):
+            verified.click(page, Fingerprint(role=("button", "Go")))
+    finally:
+        blocked.unlink()
+    assert len(agent.troubles) == 1 and agent.troubles[0].evidence.screenshot is None
+
+
+@pytest.mark.parametrize("limit", [3, 2])
+def test_the_agent_is_asked_at_most_troubles_per_test_times(
+    limit: int, page: Page, ui: Path, env_file: Callable[[str], Path]
+) -> None:
+    """The limit is agent.yaml budgets.troubles_per_test (one place, D-61); over it the original
+    error stands without asking. The next test starts from zero."""
+    agent_yaml = ui / "config" / "agent.yaml"
+    text = agent_yaml.read_text(encoding="utf-8")
+    assert "troubles_per_test: 3" in text
+    agent_yaml.write_text(
+        text.replace("troubles_per_test: 3", f"troubles_per_test: {limit}"), encoding="utf-8"
+    )
+    init_settings(env_file("SG_RUN_ID=test-run-005\n"), root_dir=ui)
+    page.set_content("<p>empty</p>")
+    agent = Agent(*[Resolution(ResolutionKind.GIVE_UP, level=Level.L1)] * 10)
+    set_assist(agent)
+    for test in ("budget-test", "next-test"):
+        with track_test(test):
+            for _ in range(limit + 1):
+                with pytest.raises(LocatorNotFoundError):
+                    verified.click(page, Fingerprint(role=("button", "Go")))
+    assert [t.test_id for t in agent.troubles] == ["budget-test"] * limit + ["next-test"] * limit
 
 
 def test_on_page_uses_the_route_and_its_ready_check(page: Page) -> None:
@@ -574,6 +634,8 @@ def test_the_dialog_count_is_not_fooled_by_a_full_event_buffer(shared_browser: B
         page.evaluate("console.error('a'); console.error('b'); console.error('c')")
         poll_until(lambda: watcher.count("console_error") == 3, timeout_s=5, message="console errors")
         assert watcher.count("dialog") == 1  # the buffer forgot it, the counter did not
+        with pytest.raises(ValueError, match="dailog"):  # a typo fails, never a silent 0
+            watcher.count("dailog")
     finally:
         context.close()
 
@@ -581,6 +643,23 @@ def test_the_dialog_count_is_not_fooled_by_a_full_event_buffer(shared_browser: B
 def test_a_page_that_changes_by_itself_cannot_prove_a_click(page: Page) -> None:
     page.set_content("""<p id=clock></p><button>Broken save</button>
       <script>setInterval(() => clock.textContent = Date.now(), 30)</script>""")
+    with pytest.raises(ActionNotVerifiedError, match="changes by itself"):
+        verified.click(page, Fingerprint(role=("button", "Broken save")))
+
+
+def test_how_long_a_page_is_watched_for_changing_by_itself_comes_from_config(
+    page: Page, ui: Path, env_file: Callable[[str], Path]
+) -> None:
+    """A clock that ticks every second must not prove a click that did nothing: the watch before
+    the click is root.yaml timing_ms.noise_watch (a slow panel can be given a longer one)."""
+    root = ui / "config" / "root.yaml"
+    root.write_text(
+        root.read_text(encoding="utf-8").replace("noise_watch: 150", "noise_watch: 1200"), encoding="utf-8"
+    )
+    init_settings(env_file("SG_RUN_ID=test-run-005\n"), root_dir=ui)
+    assert settings().timing.noise_watch == 1200
+    page.set_content("""<p id=clock></p><button>Broken save</button>
+      <script>setInterval(() => clock.textContent = Date.now(), 1000)</script>""")
     with pytest.raises(ActionNotVerifiedError, match="changes by itself"):
         verified.click(page, Fingerprint(role=("button", "Broken save")))
 

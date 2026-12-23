@@ -10,9 +10,12 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Any
+
+from sgauto.core.constants import Confidence, ExitCode, Level, ResultStatus
 
 log = logging.getLogger("sgauto.core.events")
 
@@ -48,7 +51,7 @@ class RunStarted(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class RunFinished(Event):
-    exit_code: int = 0
+    exit_code: ExitCode  # required: a run end never says "success" by default
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -59,7 +62,7 @@ class TestStarted(Event):
 @dataclass(frozen=True, kw_only=True)
 class TestFinished(Event):
     __test__ = False
-    status: str = ""  # a ResultStatus value
+    status: ResultStatus | None = None
 
 
 # --- steps ---------------------------------------------------------------------------------------
@@ -81,8 +84,8 @@ class StepFailed(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class StepHealed(Event):
-    level: str = ""  # L1 memory / L2 Claude / L3 human
-    confidence: str = ""
+    level: Level | None = None  # L1 memory / L2 Claude / L3 human
+    confidence: Confidence | None = None
     element: str = ""  # element key, when an element was healed
 
 
@@ -163,6 +166,8 @@ class EventBus:
         return unsubscribe
 
     def publish(self, event: Event) -> None:
+        """Every text field is redacted first: no producer can leak a secret by forgetting."""
+        event = _redacted(event)
         with self._lock:
             subs = list(self._subs)  # a handler may (un)subscribe while we deliver
         for handler, types in subs:
@@ -173,6 +178,24 @@ class EventBus:
             except Exception:
                 self.errors += 1
                 log.exception("event subscriber %r failed on %s (run continues)", handler, event.name)
+
+
+_IDS = frozenset({"run_id", "test_id", "actor"})  # join events, run folders and TCMS: never rewritten
+
+
+def _redacted(event: Event) -> Event:
+    """The event with every free-text field redacted (secrets from .env / root.yaml / login
+    tokens). Ids and enum values are never rewritten (a secret may be a piece of an id)."""
+    # imported here: observe publishes events, so a top-level import would be a cycle
+    from sgauto.core.observe import redact  # noqa: PLC0415
+
+    texts = {
+        f.name: v
+        for f in fields(event)
+        if f.name not in _IDS and isinstance(v := getattr(event, f.name), str) and not isinstance(v, Enum)
+    }
+    clean: dict[str, Any] = {name: redact(v) for name, v in texts.items()}
+    return replace(event, **clean) if clean != texts else event
 
 
 _bus = EventBus()

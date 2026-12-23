@@ -12,6 +12,10 @@
 5. Every action is **verified** after it runs (value set, dialog opened, toast shown, URL changed).
 6. Every fallback is written to the drift log (`artifacts/<run-id>/locator_drift-<worker>.jsonl`,
    one line per element and strategy per run) and sent as a `LocatorFallback` event.
+   **A check never passes on a fallback alone** (D-63): a check is proof, and a backup match may be
+   another element (the login page's `h1` is not the dashboard title). It counts as "not sure":
+   polled, then broken with "only the backup locator matched". Counts too (`count_is`, `hidden`,
+   `dialog_closed`): only the first strategy is counted. Actions still use fallbacks.
 7. On every passing run the element's full fingerprint (role, name, label, text, tag, stable
    attributes, section, nearby text, position) is captured for the healer (`agent-hooks.md` H5).
    Its key is the locator constant's qualified name: `<panel>.<module>.<page>.<CONSTANT>`.

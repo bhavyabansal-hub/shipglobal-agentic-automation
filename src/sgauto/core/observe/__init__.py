@@ -11,6 +11,7 @@ from sgauto.core.observe.observer import (
     observer_for,
     redact,
     set_route_namer,
+    stays_on_staging,
 )
 
 __all__ = [
@@ -21,4 +22,5 @@ __all__ = [
     "observer_for",
     "redact",
     "set_route_namer",
+    "stays_on_staging",
 ]

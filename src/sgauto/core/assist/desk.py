@@ -17,6 +17,7 @@ import logging
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import Error, Page
@@ -44,8 +45,6 @@ from sgauto.core.state import artifacts_dir, run_id, run_state
 _MAX_FILE_NAME = 80  # characters of a test id kept in a screenshot's file name
 
 log = logging.getLogger(__name__)
-
-MAX_TROUBLES_PER_TEST = 3
 
 _assist: Assist = NoAssist()
 
@@ -105,19 +104,27 @@ def step_scope(info: StepInfo, actor: str | None) -> Iterator[None]:
 
 
 def _evidence(page: Page | None, n: int, test_id: str | None) -> EvidenceRefs:
+    """Screenshot + observation, each when it can be had: evidence never replaces the real error
+    (a blocked folder, a full disk, a closed page)."""
     if page is None:
         return EvidenceRefs()
-    shot = None
+    shot: Path | None = None
     try:
         folder = artifacts_dir() / "troubles"
         folder.mkdir(exist_ok=True)
         name = "".join(c if c.isalnum() else "_" for c in (test_id or "no-test"))[-_MAX_FILE_NAME:]
         shot = folder / f"{name}-{n}.png"
         page.screenshot(path=str(shot), timeout=settings().timing.capture)
-    except Error:
+    except (Error, OSError) as exc:
+        log.warning("no screenshot for this trouble: %s", type(exc).__name__)
         shot = None
     observer = observer_for(page)
-    return EvidenceRefs(shot, observer.observe(page) if observer else None)
+    try:
+        seen = observer.observe(page) if observer else None
+    except Error as exc:
+        log.warning("no observation for this trouble: %s", type(exc).__name__)
+        seen = None
+    return EvidenceRefs(shot, seen)
 
 
 def ask(
@@ -133,7 +140,7 @@ def ask(
     if isinstance(_assist, NoAssist):
         raise error
     track = current_test()
-    if track.troubles >= MAX_TROUBLES_PER_TEST:
+    if track.troubles >= settings().agent.budgets.troubles_per_test:  # agent.yaml (D-61)
         log.info("trouble budget used up for %s; not asking", track.test_id)
         raise error
     track.troubles += 1
@@ -200,7 +207,7 @@ def healed(answer: Resolution, *, element_key: str | None) -> None:
             step=step.does if step else None,
             actor=_actor.get(),
             level=answer.level,
-            confidence=answer.confidence or "",
+            confidence=answer.confidence,
             element=element_key or "",
         )
     )

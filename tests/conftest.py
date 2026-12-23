@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from sgauto.core import close_database, read_yaml, run_id, track_test
+from sgauto.core import close_database, close_sessions, read_yaml, run_id, track_test
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -33,9 +33,12 @@ def register_panel_markers(config: pytest.Config, root: Path) -> None:
 
 
 def pytest_sessionfinish(session: object, exitstatus: int) -> None:
-    """Each pytest process (every xdist worker too) closes its DB connections when its session
-    ends, pass or fail (owner's checklist 3). atexit stays only as a safety net."""
-    close_database()
+    """Each pytest process (every xdist worker too) closes its browsers and DB connections when
+    its session ends, pass or fail (owner's checklist 3). atexit stays only as a safety net."""
+    try:
+        close_sessions()
+    finally:
+        close_database()  # always, even when a crashed browser cannot be closed
 
 
 @pytest.fixture(autouse=True)

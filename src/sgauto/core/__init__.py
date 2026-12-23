@@ -29,6 +29,7 @@ from sgauto.core.browser import (
     LoginFn,
     Navigator,
     SessionManager,
+    close_sessions,
     sessions,
 )
 from sgauto.core.config import (
@@ -109,7 +110,15 @@ from sgauto.core.locators import (
     set_fingerprint_sink,
     smart_locator,
 )
-from sgauto.core.observe import BrowserEvent, Observation, Observer, add_secret, observer_for, redact
+from sgauto.core.observe import (
+    BrowserEvent,
+    Observation,
+    Observer,
+    add_secret,
+    observer_for,
+    redact,
+    stays_on_staging,
+)
 from sgauto.core.reporting import Bug, BugRegister, RunReport, TestOutcome, bug_report, classify, outcome
 from sgauto.core.skills import SkillSpec, skills
 from sgauto.core.state import (
@@ -146,7 +155,7 @@ from sgauto.core.steps import (
 from sgauto.core.visual import VisualResult, compare_screenshot
 from sgauto.core.wait import next_cron_slot, poll_until, wait_for_cron
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 __all__ = [
     "RESERVED_MARKERS",
@@ -257,6 +266,7 @@ __all__ = [
     "checkpoint",
     "classify",
     "close_database",
+    "close_sessions",
     "compare_screenshot",
     "count_is",
     "database",
@@ -291,6 +301,7 @@ __all__ = [
     "settings",
     "skills",
     "smart_locator",
+    "stays_on_staging",
     "step",
     "toast_shown",
     "track_test",

@@ -28,8 +28,7 @@ Built (Phase 1): stage 1 `orchestrator/stages/preflight.py` (`preflight()` → f
 fail, `exit_code()`), also behind `python -m sgauto doctor` (shows every finding; key names only,
 never values; `--no-browser`, `--no-db`, `--agent`). A missing panel URL only warns; no panel AND no API URL fails (an API-only run goes on). Missing actor keys only warn (an actor nobody
 uses yet must not block the others). Exit 3 when a panel URL is not on an allowed host or the
-agent memory's MySQL / MariaDB database is the product schema itself (root.yaml `db_name` or
-`DB_NAME` from .env, any case). In attach mode doctor never closes the person's Chrome. The database check also reads the DB
+agent memory's MySQL / MariaDB database is the product schema itself (root.yaml `db_name`, any case). In attach mode doctor never closes the person's Chrome. The database check also reads the DB
 user's grants and warns on any right beyond SELECT (or a role it cannot tell), naming the
 privileges only.
 

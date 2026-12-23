@@ -176,6 +176,9 @@ class _Element(_Simple):
             why = "not found" if absent else "not exactly one match (or page changing)"
             seen = f"{self.fp.key or 'element'} {why}"
             return CheckResult(False, seen, self.describe(), unknown=self.has_condition or not absent)
+        if found.fallback:  # a check is proof: a backup match may be another element (drift)
+            seen = f"only the backup locator matched ({found.spec.describe()}): cannot prove it"
+            return CheckResult(False, seen, self.describe(), unknown=True)
         try:
             return self.check_element(found.locator)
         except Error as exc:  # re-rendered while reading: not ok now, polled again

@@ -4,6 +4,7 @@ strategy kinds, error codes. No product values (those live in sgauto.domain).
 
 from sgauto.core.constants.enums import (
     Browser,
+    BrowserEventKind,
     BrowserMode,
     BugStatus,
     Confidence,
@@ -24,6 +25,7 @@ __all__ = [
     "S_PER_H",
     "S_PER_MIN",
     "Browser",
+    "BrowserEventKind",
     "BrowserMode",
     "BugStatus",
     "Confidence",

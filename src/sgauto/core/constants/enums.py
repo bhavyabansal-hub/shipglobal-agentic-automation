@@ -12,6 +12,18 @@ class Browser(StrEnum):
     WEBKIT = "webkit"
 
 
+class BrowserEventKind(StrEnum):
+    """What an actor's observer records (H4)."""
+
+    CONSOLE_ERROR = "console_error"
+    PAGE_ERROR = "page_error"
+    REQUEST_FAILED = "request_failed"
+    DIALOG = "dialog"
+    PAGE_OPENED = "page_opened"
+    NAVIGATED = "navigated"
+    UNSAFE = "unsafe"  # left staging
+
+
 class BrowserMode(StrEnum):
     """How a browser is started (docs/03-agent/agent-architecture.md)."""
 

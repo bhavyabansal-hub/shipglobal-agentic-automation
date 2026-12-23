@@ -7,8 +7,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
-from sgauto.core import Browser, ConfigError, init_settings, load_suite, settings
+from sgauto.core import Browser, ConfigError, init_settings, load_suite, read_yaml, settings
 from sgauto.core.config import env
 
 FULL_ENV = """
@@ -587,3 +588,164 @@ def test_a_suite_never_retries_a_failed_test(repo_copy: Path, env_file: Callable
     path.write_text(path.read_text(encoding="utf-8").replace("retries: 0", "retries: 1"), encoding="utf-8")
     with pytest.raises(ConfigError, match=r"retries.*D-58"):
         load_suite("regression")
+
+
+@pytest.mark.parametrize(
+    ("said", "checked"),
+    [({}, True), ({"db_verify_certificate": True}, True), ({"db_verify_certificate": False}, False)],
+    ids=["not said", "on", "off"],
+)
+def test_the_db_certificate_is_checked_unless_root_yaml_says_no(
+    said: dict[str, bool], checked: bool, repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    path = repo_copy / "config" / "root.yaml"
+    root = read_yaml(path)
+    root["environments"]["staging"].pop("db_verify_certificate", None)
+    root["environments"]["staging"].update(said)
+    path.write_text(yaml.safe_dump(root, sort_keys=False), encoding="utf-8")
+    init_settings(env_file("DB_HOST=db.stg\nDB_USER=reader\nDB_PASSWORD=pw-1234\n"), root_dir=repo_copy)
+    db = settings().db
+    assert db is not None and db.ssl and db.ssl_verify is checked
+
+
+def _customers(repo_copy: Path, **lists: list[dict[str, str]]) -> None:
+    """Franchise customers (records the franchise owner works on, never logins) in root.yaml."""
+    from sgauto.core.config.loader import read_yaml  # noqa: PLC0415
+
+    path = repo_copy / "config" / "root.yaml"
+    data = read_yaml(path)
+    for actor, customers in lists.items():
+        data["actors"][actor]["customers"] = customers
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_franchise_customers_are_read_and_hidden_in_logs(
+    repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    """Customers never log in (the franchise owner does their KYC and orders): records under
+    their owner, a primary and a secondary for order tests. Their emails are hidden like accounts."""
+    from sgauto.core.observe import redact  # noqa: PLC0415
+
+    _customers(
+        repo_copy,
+        franchise=[{"email": "cust.one@test-franchise.in"}, {"email": "cust.two@test-franchise.in"}],
+    )
+    init_settings(env_file(""), root_dir=repo_copy)
+    customers = settings().actors.actors["franchise"].customers
+    assert [c.email for c in customers] == ["cust.one@test-franchise.in", "cust.two@test-franchise.in"]
+    assert "cust.one@test-franchise.in" not in redact("order for cust.one@test-franchise.in placed")
+
+
+def test_customers_not_filled_yet_load(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
+    _customers(repo_copy, franchise=[{"email": ""}, {"email": ""}])
+    init_settings(env_file(""), root_dir=repo_copy)
+    assert len(settings().actors.actors["franchise"].customers) == 2
+
+
+@pytest.mark.parametrize(
+    ("lists", "message"),
+    [
+        (
+            {"franchise": [{"email": "c@test-fr.in"}, {"email": "C@test-fr.in "}]},
+            "actor 'franchise' lists the same customer twice",
+        ),
+        (
+            {"franchise": [{"email": "c@test-fr.in"}], "vendor": [{"email": "c@test-fr.in"}]},
+            "a customer belongs to one owner",
+        ),
+        # a wrong key is named by place only: a key under a customer may really be an email
+        ({"franchise": [{"emial": "c@test-fr.in"}]}, r"customers\.0\.\(a key of this entry\)"),
+    ],
+    ids=["twice", "two owners", "typo"],
+)
+def test_customers_that_would_mix_data_are_refused(
+    lists: dict[str, list[dict[str, str]]], message: str, repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    _customers(repo_copy, **lists)
+    with pytest.raises(ConfigError, match=message) as refused:
+        init_settings(env_file(""), root_dir=repo_copy)
+    assert "c@test-fr.in" not in str(refused.value).lower()
+
+
+@pytest.mark.parametrize(
+    "customer",
+    [
+        {"cust.x@shop-test.in": "primary"},  # the customer written as a key
+        {"email": "cust.x@shop-test.in", "cust.x@shop-test.in": ""},  # an extra key that is an email
+    ],
+    ids=["as key", "extra key"],
+)
+def test_a_customer_mistake_never_prints_a_customer_value(
+    customer: dict[str, str], repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    """Customer emails are personal data like accounts: an error says where, never the value,
+    not even as the place of the error (D-56)."""
+    import traceback  # noqa: PLC0415
+
+    _customers(repo_copy, franchise=[customer])
+    with pytest.raises(ConfigError) as refused:
+        init_settings(env_file(""), root_dir=repo_copy)
+    shown = "".join(traceback.format_exception(refused.value))
+    assert "cust.x" not in shown.lower()
+    assert "actors.franchise.customers.0" in shown  # still says where
+
+
+def test_a_customer_is_never_a_login_account(
+    repo_copy: Path, env_file: Callable[[str], Path], actors: Callable[..., Path]
+) -> None:
+    actors(franchise=[("owner@test-fr.in", "owner-pw-1")])
+    _customers(repo_copy, franchise=[{"email": "Owner@test-fr.in"}])
+    with pytest.raises(ConfigError, match="actor 'franchise' customer 1 is also a login account") as refused:
+        init_settings(env_file(""), root_dir=repo_copy)
+    assert "owner@test-fr.in" not in str(refused.value).lower()
+
+
+@pytest.mark.parametrize(
+    ("line", "key"),
+    [
+        ("DB_USER=Admin\n", "DB_USER"),
+        ("BUILD_USER=vendor\n", "BUILD_USER"),
+        ("SG_API_TOKENS=a1b2c3d4,tests\n", "SG_API_TOKENS"),
+    ],
+    ids=["db user is a panel", "jenkins user is a panel", "one of a list is a path word"],
+)
+def test_a_secret_setting_that_is_a_framework_name_is_refused(
+    line: str, key: str, repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    """A secret setting (from .env or the machine's environment) equal to a panel, actor, module
+    or marker name would blank that name in every test id, path and report: refused, naming the
+    key only (the same rule as root.yaml passwords)."""
+    with pytest.raises(ConfigError, match=f"{key} .*a name the framework uses") as refused:
+        init_settings(env_file(line), root_dir=repo_copy)
+    value = line.split("=", 1)[1].strip().split(",")[-1]
+    assert value.lower() not in str(refused.value).lower().replace("framework", "")
+
+
+@pytest.mark.parametrize(("line", "ok"), [("", True), ("DB_NAME=qa_1\n", True), ("DB_NAME=QA_2\n", False)])
+def test_the_db_schema_comes_from_root_yaml_only(
+    line: str, ok: bool, repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    """root.yaml db_name is the one place (D-56: .env holds only DB credentials). A DB_NAME left
+    in .env may only repeat it; a different one is refused, never used."""
+    text = "DB_HOST=db.stg\nDB_USER=reader\nDB_PASSWORD=pw-1234\n" + line
+    if ok:
+        init_settings(env_file(text), root_dir=repo_copy)
+        assert settings().db is not None and settings().db.name == "qa_1"  # type: ignore[union-attr]
+    else:
+        with pytest.raises(ConfigError, match=r"DB_NAME in \.env differs from root\.yaml db_name"):
+            init_settings(env_file(text), root_dir=repo_copy)
+
+
+@pytest.mark.parametrize(
+    ("port", "ok"), [("", True), ("3307", True), ("0", False), ("65536", False), ("33o6", False)]
+)
+def test_the_db_port_is_a_real_port(
+    port: str, ok: bool, repo_copy: Path, env_file: Callable[[str], Path]
+) -> None:
+    text = f"DB_HOST=db.stg\nDB_USER=reader\nDB_PASSWORD=pw-1234\nDB_PORT={port}\n"
+    if ok:
+        init_settings(env_file(text), root_dir=repo_copy)
+        assert settings().db.port == int(port or 3306)  # type: ignore[union-attr]
+    else:
+        with pytest.raises(ConfigError, match="DB_PORT must be a port number"):
+            init_settings(env_file(text), root_dir=repo_copy)

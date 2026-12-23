@@ -6,7 +6,6 @@ See docs/02-architecture/agent-hooks.md.
 """
 
 from sgauto.core.assist.desk import (
-    MAX_TROUBLES_PER_TEST,
     TrackedTest,
     ask,
     assist_active,
@@ -33,7 +32,6 @@ from sgauto.core.assist.types import (
 
 __all__ = [
     "ALLOWED",
-    "MAX_TROUBLES_PER_TEST",
     "Assist",
     "AssistContext",
     "EvidenceRefs",

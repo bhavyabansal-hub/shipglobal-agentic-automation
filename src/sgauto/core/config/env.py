@@ -85,14 +85,20 @@ def secret_values() -> list[str]:
     """Values that must never appear in logs, reports or agent prompts (passwords, tokens, the
     test account names ...): keys with a secret word in their name, and keys marked secret by
     the config. Longest first, so a redactor replaces whole values."""
-    found = {
-        v.strip()
-        for k, v in _all().items()
-        if (k in _secret_keys or any(word in k.upper() for word in _SECRET_WORDS))
-        and len(v.strip()) >= _MIN_SECRET_LEN
-    }
-    parts = {p.strip() for v in found for p in v.split(",") if len(p.strip()) >= _MIN_SECRET_LEN}
-    return sorted(found | parts | _config_secrets, key=len, reverse=True)
+    found = {v for values in secret_settings().values() for v in values}
+    return sorted(found | _config_secrets, key=len, reverse=True)
+
+
+def secret_settings() -> dict[str, set[str]]:
+    """Secret key -> its redacted values: the whole value and each comma-separated part, when
+    long enough (keys with a secret word in their name, and keys marked secret by the config)."""
+    found: dict[str, set[str]] = {}
+    for k, v in _all().items():
+        if k in _secret_keys or any(word in k.upper() for word in _SECRET_WORDS):
+            values = {v.strip(), *(p.strip() for p in v.split(","))}
+            if kept := {x for x in values if len(x) >= _MIN_SECRET_LEN}:
+                found[k] = kept
+    return found
 
 
 def export(name: str, value: str) -> None:

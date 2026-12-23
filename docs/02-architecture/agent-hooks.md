@@ -171,7 +171,7 @@ observer), the skill registry, run state. Never raw credentials.
 | Answer | Core does | If it fails |
 |---|---|---|
 | `USE_CANDIDATE` | Checks the candidate is visible + enabled + unique in the step's scope, runs the action, **verifies the effect**, then checks the step `result` | Raises the original error, emits `HealRejected` |
-| `RECOVERED_RETRY` | Re-checks `needs`, runs the step again (max 1 retry per trouble, max 3 troubles per test) | Original error |
+| `RECOVERED_RETRY` | Re-runs what failed: the failed action (never a second click whose effect cannot be told), or the step's `needs` check (max 1 retry per trouble; at most `agent.yaml` `budgets.troubles_per_test` troubles per test, D-61) | Original error |
 | `SKIP_STEP` | Raises `StepSkippedByHuman`: the test ends as `skipped` with the reason | — |
 | `APP_BUG` | Raises `AppBehaviourError` with the evidence: the test **fails** as a real bug | — |
 | `GIVE_UP` | Raises the original error | — |
@@ -190,7 +190,7 @@ Rules that make the agent safe by construction:
 Built (core 0.5.0, `core/assist`): `ask()` is called by verified actions (locator not found / not
 unique, blocked, action not verified) and by `@step` (precondition / result not met); the session
 layer reports SESSION_EXPIRED later. Evidence = screenshot in `artifacts/<run>/troubles/` + a
-redacted observation. Per test: `track_test(test_id)`; budget `MAX_TROUBLES_PER_TEST = 3`.
+redacted observation. Per test: `track_test(test_id)`; budget = `agent.yaml` `budgets.troubles_per_test` (3; read only when an agent is plugged in, D-61).
 Accepted heals emit `StepHealed` (with the element key) and are kept on the test for the
 `healed` status.
 
@@ -226,6 +226,9 @@ nearby text, bounding box, route. Sent to a **sink**:
 - default sink: `artifacts/<run-id>/fingerprints-<worker>.jsonl` (always on, cheap; once per element
   and page per run; texts redacted);
 - the agent adds its own sink when it is plugged in, so memory learns from every green run.
+  **Open (Phase 5, D-61):** today every element found is captured, also in a failing run, on a
+  fallback, or an agent's candidate before its effect is proven. The file sink is harmless; before
+  the memory sink is plugged in, only fingerprints from passed / healed tests may reach memory.
 
 Element key = the qualified name of the locator constant, so it is stable and unique:
 `<panel>.<module>.<page>.<CONSTANT>`.

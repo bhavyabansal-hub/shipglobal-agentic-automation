@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Browser, Page
 
-from sgauto.core import Fingerprint, Scope, hidden, visible, widgets
+from sgauto.core import Fingerprint, LocatorSpec, Scope, StrategyKind, hidden, visible, widgets
 from sgauto.core.config.loader import init_settings
 from sgauto.core.errors import (
     ActionNotVerifiedError,
@@ -137,6 +137,53 @@ def test_escape_that_does_not_close_is_not_verified(page: Page) -> None:
     page.set_content("<div role=dialog aria-label=Edit>stays</div>")
     with pytest.raises(ActionNotVerifiedError, match="closed"):
         widgets.press_escape(page, DIALOG)
+
+
+def test_escape_is_a_verified_action_like_any_other(page: Page) -> None:
+    """Escape goes through the same path as a click: staging guard, loaders, locate, help desk,
+    proof. A missing dialog reaches the help desk (here an agent that gives up)."""
+    from sgauto.core import Level, Resolution, ResolutionKind, set_assist  # noqa: PLC0415
+
+    asked: list[object] = []
+
+    class GiveUp:
+        def on_trouble(self, trouble: object, _ctx: object) -> Resolution:
+            asked.append(trouble)
+            return Resolution(ResolutionKind.GIVE_UP, level=Level.L1)
+
+    page.set_content("<p>no dialog</p>")
+    set_assist(GiveUp())  # type: ignore[arg-type]
+    try:
+        with pytest.raises(LocatorNotFoundError):
+            widgets.press_escape(page, DIALOG)
+    finally:
+        set_assist(None)
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("answer", ["retry", "candidate"])
+def test_a_key_already_pressed_is_never_pressed_again(page: Page, answer: str) -> None:
+    """Escape did not close the dialog: a second Escape could close the dialog behind it (data
+    lost). Whatever the agent answers, the key is pressed once; the original error stands."""
+    from sgauto.core import Level, Resolution, ResolutionKind, set_assist  # noqa: PLC0415
+
+    page.set_content("""<div role=dialog aria-label=Edit id=d>stays</div><p id=n>0</p>
+      <script>document.addEventListener('keydown',
+        e => { if (e.key === 'Escape') n.textContent++; })</script>""")
+    kind = ResolutionKind.RECOVERED_RETRY if answer == "retry" else ResolutionKind.USE_CANDIDATE
+    candidate = None if answer == "retry" else LocatorSpec(StrategyKind.CSS, "#d")
+
+    class Retry:
+        def on_trouble(self, _trouble: object, _ctx: object) -> Resolution:
+            return Resolution(kind, level=Level.L1, candidate=candidate)
+
+    set_assist(Retry())  # type: ignore[arg-type]
+    try:
+        with pytest.raises(ActionNotVerifiedError):
+            widgets.press_escape(page, DIALOG)
+    finally:
+        set_assist(None)
+    assert page.locator("#n").text_content() == "1"
 
 
 TABLE = Scope(css="#orders")

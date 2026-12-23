@@ -29,7 +29,6 @@ class Viewport(Strict):
 class Timeouts(Strict):
     action: int = Field(gt=0)
     navigation: int = Field(gt=0)
-    toast: int = Field(gt=0)
     dialog: int = Field(gt=0)
 
 
@@ -46,6 +45,7 @@ class Timing(Strict):
     locator_grace: int = Field(gt=0)  # the first locator strategy's head start over fallbacks
     result_grace: int = Field(gt=0)  # after a step, how long an unsure result may take
     settle: int = Field(gt=0)  # rows / "last page" must hold still this long
+    noise_watch: int = Field(gt=0)  # before a click: page changes seen this long = it changes by itself
 
 
 class DbLimits(Strict):
@@ -110,6 +110,14 @@ class Login(Strict):
     password: SecretStr  # never printed (repr shows **********)
 
 
+class Customer(Strict):
+    """A record the actor works on and never a login (a franchise owner's customer: the owner
+    does their KYC and places orders for them). Fixed ones for tests that only use them; a test
+    that changes one creates its own. "" = not filled yet. Fields grow once the page is seen."""
+
+    email: str
+
+
 class Actor(Strict):
     panel: str  # its login page is in the module's code (domain/routes), not here
     role: str = ""  # what the account is in the product (owner, manager, executive ...)
@@ -117,6 +125,7 @@ class Actor(Strict):
     accounts: list[Login] = Field(min_length=1)
     lease: bool = False  # a pool: each test leases one account, parallel tests never share one
     must_differ_from: str | None = None  # maker / checker: never the same account as that actor
+    customers: list[Customer] = Field(default_factory=list)  # records it works on (never logins)
     note: str = ""
 
     @model_validator(mode="after")
@@ -140,6 +149,7 @@ class Environment(Strict):
     extra_hosts: list[str] = Field(default_factory=list)
     db_name: str
     read_only_db: Literal[True]  # the product DB is always read-only
+    db_verify_certificate: bool = True  # false: encrypted, but the server is not checked (D-60)
 
 
 class RootConfig(Strict):
@@ -294,5 +304,6 @@ class DbSettings(Strict):
     name: str
     user: str
     password: SecretStr
-    ssl: bool  # true = TLS required and verified
+    ssl: bool  # true = TLS required
+    ssl_verify: bool = True  # root.yaml db_verify_certificate; false = any certificate (D-60)
     ssl_ca: str | None = None  # CA file for a private CA (DB_SSL_CA)

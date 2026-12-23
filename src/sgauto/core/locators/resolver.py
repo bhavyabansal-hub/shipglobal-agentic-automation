@@ -53,6 +53,7 @@ class _Pass:
     not_unique: list[str] = field(default_factory=list)
     disabled: list[str] = field(default_factory=list)
     scope_problem: str | None = None
+    scope_missing: bool = False  # the scope is surely not there (not: several regions)
 
 
 def _scope(root: Page | Locator, scope: Scope) -> Locator:
@@ -98,6 +99,7 @@ def _attempt(page: Page, fp: Fingerprint, *, enabled: bool, visible: bool, allow
         root: Page | Locator = _scope(page, fp.scope) if fp.scope else page
     except (LocatorNotFoundError, NotUniqueError) as exc:
         seen.scope_problem = str(exc)
+        seen.scope_missing = isinstance(exc, LocatorNotFoundError)
         return seen
     first = fp.specs()[0]
     for spec, loc in _candidates(root, fp, visible=visible):
@@ -131,8 +133,7 @@ def probe(page: Page, fp: Fingerprint, *, enabled: bool = False) -> tuple[Locate
         return None, False
     if seen.found is not None:
         return seen.found, False
-    scope_missing = seen.scope_problem is not None and seen.scope_problem.startswith("scope not found")
-    certain = not seen.not_unique and not seen.disabled and (seen.scope_problem is None or scope_missing)
+    certain = not seen.not_unique and not seen.disabled and (seen.scope_problem is None or seen.scope_missing)
     return None, certain
 
 
@@ -142,15 +143,19 @@ def find(page: Page, fp: Fingerprint, *, enabled: bool = False) -> Located | Non
 
 
 def count(page: Page, fp: Fingerprint) -> int:
-    """Visible matches of the first strategy that matches anything; 0 when none (or its region is
-    absent); UNKNOWN when the page changed while counting or the region is not unique."""
+    """Visible matches of the fingerprint's FIRST strategy; 0 when nothing matches (or its region
+    is absent); UNKNOWN when only a fallback matches (it may be other elements: counts are proof,
+    D-63), the page changed while counting, or the region is not unique."""
     _check_filled(fp)
+    first = fp.specs()[0]
     try:
         root: Page | Locator = _scope(page, fp.scope) if fp.scope else page
-        for _spec, loc in _candidates(root, fp, visible=True):
-            n = loc.count()
-            if n:
-                return n
+        candidates = _candidates(root, fp, visible=True)  # the cache may put a fallback first
+        n = next(loc for spec, loc in candidates if spec == first).count()
+        if n:
+            return n
+        if any(loc.count() for spec, loc in candidates if spec != first):
+            return UNKNOWN
     except LocatorNotFoundError:
         return 0
     except (NotUniqueError, Error):

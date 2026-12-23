@@ -56,12 +56,13 @@ Factory = Callable[[], Connection]
 
 def tls_context(cfg: DbSettings) -> ssl.SSLContext | None:
     """DB_SSL=true means TLS is REQUIRED and the server certificate + host name are verified
-    (system CAs, or DB_SSL_CA for a private CA). No silent fallback to plain text."""
+    (system CAs, or DB_SSL_CA for a private CA). No silent fallback to plain text.
+    root.yaml `db_verify_certificate: false` (D-60): still encrypted, the certificate not checked."""
     if not cfg.ssl:
         return None
     ctx = ssl.create_default_context(cafile=cfg.ssl_ca)
-    ctx.check_hostname = True
-    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = cfg.ssl_verify  # first: CERT_NONE is refused while it is on
+    ctx.verify_mode = ssl.CERT_REQUIRED if cfg.ssl_verify else ssl.CERT_NONE
     return ctx
 
 

@@ -6,6 +6,7 @@ is not written here, it is not decided yet.
 ## Reading order (new team member, or Claude at the start of a session)
 
 0. `01-overview/project-history.md`: what we discussed, decided and why (start here)
+   Then `01-overview/work-log.md`: where each area and module stands (last change, next, open)
 1. `01-overview/goals-and-discussion-summary.md`: everything in one page
 2. `01-overview/vision.md`: what we want to achieve
 3. `01-overview/roadmap.md`: the phases and where we are
@@ -27,6 +28,7 @@ is not written here, it is not decided yet.
 | | `project-context.md` | Background from the first planning chat (environments, marketing notes) |
 | | `preferences.md` | Owner preferences and working rules |
 | | `decisions.md` | Decision log (date, decision, reason) |
+| | `work-log.md` | One row per area and module: state, last change, next, open (updated with every change) |
 | | `glossary.md` | Words we use |
 | `02-architecture/` | `ARCHITECTURE.md` | Layers, file structure, design principles, safety |
 | | `core-contract.md` | What core offers, how it is protected, how to request a change |

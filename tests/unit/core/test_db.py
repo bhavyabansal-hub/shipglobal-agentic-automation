@@ -160,6 +160,22 @@ def test_ssl_on_means_tls_required_and_verified() -> None:
     assert pool_mod.tls_context(CFG.model_copy(update={"ssl": False})) is None
 
 
+def test_certificate_check_can_be_off_but_the_connection_stays_encrypted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-60: staging MySQL has a self-made certificate. Not checked, never plain text."""
+    seen: dict[str, Any] = {}
+
+    def connect(**kwargs: Any) -> FakeConn:
+        seen.update(kwargs)
+        return FakeConn()
+
+    monkeypatch.setattr(pool_mod.pymysql, "connect", connect)
+    pool_mod.mysql_factory(CFG.model_copy(update={"ssl_verify": False}), LIMITS)()
+    assert seen["ssl"].verify_mode is ssl.CERT_NONE and seen["ssl"].check_hostname is False
+    assert seen["ssl_disabled"] is False  # still TLS
+
+
 def test_connection_is_closed_when_making_it_read_only_fails() -> None:
     def make() -> FakeConn:
         conn = FakeConn()

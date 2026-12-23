@@ -6,10 +6,25 @@
 
 | Actor | Panel | Used for | Account |
 |---|---|---|---|
-| `admin` | Admin | Creating / configuring things | one account in `root.yaml` |
-| `approver` | Admin | Approving / rejecting (cannot approve own work: `must_differ_from: admin`) | one account in `root.yaml` |
-| `vendor` | Vendor | Seeing / using what admin set up | leased from its pool (`lease: true`) |
-| `franchise` | Franchise | The franchise owner: onboards his customers, does their KYC, places orders for them (customers are data, not actors, D-57) | one account in `root.yaml` |
+| `admin_primary` | Admin | Creating things and raising requests (maker) | one account in `root.yaml` |
+| `admin_secondary` | Admin | Approving / rejecting (checker: cannot approve own work, `must_differ_from: admin_primary`) | one account in `root.yaml` |
+| `vendor_primary` | Vendor | Seeing / using what admin set up | one account (several with `lease: true`) |
+| `vendor_secondary` | Vendor | A second vendor: one vendor must never see another's data | one account, `must_differ_from: vendor_primary` |
+| `franchise_primary` | Franchise | The franchise owner: onboards their customers, does their KYC, places orders for them (customers are data, not actors, D-57) | one account in `root.yaml` |
+| `franchise_secondary` | Franchise | A second franchise owner (data kept apart) | one account, `must_differ_from: franchise_primary` |
+
+**Franchise customers** never log in: the franchise owner does their KYC and places orders for
+them. They are records under their owner (`customers:` of the franchise actor, a primary and a
+secondary each; orders need one). Each customer sits under one owner only and is never a login
+account; their emails are redacted like accounts. Tests that only use a customer (orders) use
+these fixed ones; a test that changes a customer (KYC, edit) creates its own through the UI/API,
+so the shared ones never change (owner, 2026-12-19).
+
+Roles exist on the **admin** panel only (superadmin, admin, manager, user groups); vendor and
+franchise accounts have none (owner, 2026-12-19). Raising and approving need two admin accounts
+only. **Access management** (later) adds one admin actor per role / user group, each with its
+OWN login: one shared login would make every "this group cannot do X" test check the same
+account.
 
 Actors and their staging test accounts: `actors:` in `config/root.yaml` (D-56: test data, still redacted in
 logs, reports and prompts). An actor's `panel` must be one of the panels in `config/root.yaml`
@@ -22,16 +37,20 @@ code passes its route (`login_path=`, from `domain/routes`).
 
 - Every actor gets **its own browser context** (own cookies and storage). No logging out to
   switch users.
-- One test can use several actors at once: `def test_x(admin, approver, vendor)`.
+- One test can use several actors at once: `def test_x(admin_primary, admin_secondary, vendor_primary)`.
 - Logins are cached as Playwright storage state (`.auth/`, git-ignored) and reused until they expire.
 
 ## 2a. How it is built (core 0.4.0, `core/browser`, `core/actors`)
 
 - `sessions()` = the worker's `SessionManager` (one per process, closed at exit). One browser per
-  worker; `open(actor, login=, is_logged_in=)` gives an `ActorSession` (context, page, account,
+  worker; `open(actor, login=, is_logged_in=, is_logged_out=, login_path=)` gives an `ActorSession` (context, page, account,
   observer, navigator); `BaseActor` wraps it.
-- **Login is given by the ui layer** (`login(page, account)`, `is_logged_in(page)`), so the core
-  knows no ShipGlobal screens. Saved login: `.auth/<env>/<account key>.json` (no personal data in
+- **Login is given by the ui layer** (`login(page, account)`, `is_logged_in(page)`,
+  `is_logged_out(page)` = its login form is shown), so the core knows no ShipGlobal screens.
+  The panels draw after the page loads (seen on staging: `/` moves to `/auth/login` ~250 ms
+  later), so the core **waits for one clear sign** (up to the navigation timeout), never a
+  one-time look (D-64): logged in → reuse; login page → log in, wait for the user to show,
+  save, back to the start page and wait again; neither sign → a clear `WaitTimeoutError`. Saved login: `.auth/<env>/<account key>.json` (no personal data in
   the name), reused while younger than `session.auth_max_age_h`; a failed login raises
   `SessionExpiredError`.
 - **Modes** (`BROWSER_MODE`): `fresh` (default; clean contexts, saved logins), `persistent` (a

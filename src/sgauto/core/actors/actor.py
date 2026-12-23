@@ -1,4 +1,4 @@
-"""BaseActor: one role (admin, approver, vendor) with its own logged-in browser context.
+"""BaseActor: one actor (admin_primary, vendor_secondary ...) with its own logged-in browser context.
 
 Module flow groups attach in sgauto.ui.actors (admin.services.*); this class stays small.
 """

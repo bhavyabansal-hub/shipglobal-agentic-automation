@@ -17,7 +17,8 @@ import threading
 import time
 import weakref
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import Any
@@ -27,8 +28,9 @@ from playwright.sync_api import BrowserContext, ConsoleMessage, Dialog, Error, F
 
 from sgauto.core.config import env
 from sgauto.core.config.loader import settings
+from sgauto.core.constants import BrowserEventKind
 from sgauto.core.errors import SafetyViolationError
-from sgauto.core.events import SafetyViolation, bus
+from sgauto.core.events import Event, SafetyViolation, bus
 from sgauto.core.guards import assert_allowed_host
 
 _HTTP_ERROR = HTTPStatus.BAD_REQUEST
@@ -122,6 +124,28 @@ def observer_for(page: Page) -> Observer | None:
     return _observers.get(page.context)
 
 
+@contextmanager
+def stays_on_staging() -> Iterator[None]:
+    """Wrap one test: a browser that left staging DURING it is a safety stop at its end
+    (SafetyViolationError, exit 3), even with no next action to stop it, even when the test failed
+    for another reason, and even when the actor was closed first (the observer's event is kept,
+    not the context). An actor that left in an earlier test is not blamed here (its next action
+    still stops)."""
+    left: list[SafetyViolation] = []
+
+    def keep(event: Event) -> None:
+        if isinstance(event, SafetyViolation):
+            left.append(event)
+
+    unsubscribe = bus().subscribe(keep, SafetyViolation)
+    try:
+        yield
+    finally:
+        unsubscribe()
+        if left:
+            raise SafetyViolationError(f"{left[0].actor} left staging: {left[0].message}")
+
+
 def set_route_namer(namer: Callable[[str], str | None]) -> None:
     """Plugged in by core.base: turns a URL into the matching route name (H7)."""
     global _route_namer  # noqa: PLW0603 - one plug-in point by design
@@ -130,7 +154,7 @@ def set_route_namer(namer: Callable[[str], str | None]) -> None:
 
 @dataclass(frozen=True)
 class BrowserEvent:
-    kind: str  # console_error, page_error, request_failed, dialog, page_opened, navigated, unsafe
+    kind: BrowserEventKind
     text: str
     at: float = field(default_factory=time.time)
 
@@ -161,7 +185,7 @@ class Observer:
         self._unsafe: str | None = None
         self._dialog_answer: tuple[bool, str | None] | None = None
         context.on("console", self._on_console)
-        context.on("weberror", lambda e: self._add("page_error", str(e.error)))
+        context.on("weberror", lambda e: self._add(BrowserEventKind.PAGE_ERROR, str(e.error)))
         context.on("requestfailed", self._on_request_failed)
         context.on("response", self._on_response)
         context.on("dialog", self._on_dialog)
@@ -171,25 +195,31 @@ class Observer:
         _observers[context] = self
 
     # --- listeners ------------------------------------------------------------------------
-    def _add(self, kind: str, text: str) -> None:
+    def _add(self, kind: BrowserEventKind, text: str) -> None:
         with self._lock:
             self.events.append(BrowserEvent(kind, redact(text)[:_MAX_EVENT_TEXT]))
             self._totals[kind] = self._totals.get(kind, 0) + 1
 
     def _on_console(self, msg: ConsoleMessage) -> None:
         if msg.type == "error":
-            self._add("console_error", msg.text)
+            self._add(BrowserEventKind.CONSOLE_ERROR, msg.text)
 
     def _on_request_failed(self, request: Request) -> None:
-        self._add("request_failed", f"{request.method} {_path(request.url)} failed: {request.failure}")
+        self._add(
+            BrowserEventKind.REQUEST_FAILED,
+            f"{request.method} {_path(request.url)} failed: {request.failure}",
+        )
 
     def _on_response(self, response: Response) -> None:
         if response.status >= _HTTP_ERROR:
-            self._add("request_failed", f"{response.request.method} {_path(response.url)} {response.status}")
+            self._add(
+                BrowserEventKind.REQUEST_FAILED,
+                f"{response.request.method} {_path(response.url)} {response.status}",
+            )
 
     def _on_dialog(self, dialog: Dialog) -> None:
         """Record it, then answer: the planned answer (expect_dialog) or dismiss (Playwright's default)."""
-        self._add("dialog", f"{dialog.type}: {dialog.message}")
+        self._add(BrowserEventKind.DIALOG, f"{dialog.type}: {dialog.message}")
         with self._lock:
             answer, self._dialog_answer = self._dialog_answer, None
         try:
@@ -201,7 +231,7 @@ class Observer:
             pass  # already handled by someone else
 
     def _on_page(self, page: Page) -> None:
-        self._add("page_opened", _path(page.url) or "about:blank")
+        self._add(BrowserEventKind.PAGE_OPENED, _path(page.url) or "about:blank")
         self._watch(page)
 
     def _watch(self, page: Page) -> None:
@@ -219,12 +249,12 @@ class Observer:
         except SafetyViolationError as exc:
             with self._lock:
                 self._unsafe = self._unsafe or f"{self.actor} left staging: {_path(url)}"
-            self._add("unsafe", str(exc))
+            self._add(BrowserEventKind.UNSAFE, str(exc))
             bus().publish(
                 SafetyViolation(run_id=env.get("SG_RUN_ID") or "", actor=self.actor, message=str(exc))
             )
         else:
-            self._add("navigated", _path(url))  # _add redacts
+            self._add(BrowserEventKind.NAVIGATED, _path(url))  # _add redacts
 
     # --- controls -------------------------------------------------------------------------
     def expect_dialog(self, *, accept: bool, prompt_text: str | None = None) -> None:
@@ -238,13 +268,14 @@ class Observer:
             raise SafetyViolationError(self._unsafe)
 
     # --- snapshot -------------------------------------------------------------------------
-    def count(self, kind: str) -> int:
-        """How many events of this kind happened so far (e.g. 'dialog'). Only ever goes up, unlike
-        the bounded buffer."""
+    def count(self, kind: BrowserEventKind | str) -> int:
+        """How many events of this kind happened so far (e.g. DIALOG). Only ever goes up, unlike
+        the bounded buffer. A kind that does not exist is a ValueError, never a silent 0."""
+        kind = BrowserEventKind(kind)
         with self._lock:
             return self._totals.get(kind, 0)
 
-    def _recent(self, kind: str) -> list[str]:
+    def _recent(self, kind: BrowserEventKind) -> list[str]:
         with self._lock:
             return [e.text for e in self.events if e.kind == kind]
 
@@ -275,9 +306,10 @@ class Observer:
             title=redact(title),
             aria=redact(aria)[:_MAX_ARIA],
             visible_text=[redact(t) for t in texts],
-            console_errors=self._recent("console_error") + self._recent("page_error"),
-            failed_requests=self._recent("request_failed"),
-            dialogs=self._recent("dialog"),
+            console_errors=self._recent(BrowserEventKind.CONSOLE_ERROR)
+            + self._recent(BrowserEventKind.PAGE_ERROR),
+            failed_requests=self._recent(BrowserEventKind.REQUEST_FAILED),
+            dialogs=self._recent(BrowserEventKind.DIALOG),
             open_pages=len(self.context.pages),
             recent=recent,
         )

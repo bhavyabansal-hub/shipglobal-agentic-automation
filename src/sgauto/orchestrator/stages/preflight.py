@@ -21,7 +21,6 @@ from sgauto.core import (
     SessionManager,
     Settings,
     SgautoError,
-    assert_allowed_host,
     close_database,
     database,
     init_settings,
@@ -100,7 +99,7 @@ def _panels(s: Settings) -> list[Finding]:
 
 def _actor_keys(s: Settings) -> list[Finding]:
     """Actor accounts in config/root.yaml, counted (emails never shown). Unfilled ones only
-    warn: an actor nobody uses yet (e.g. approver) must not block the others."""
+    warn: an actor nobody uses yet (e.g. franchise_secondary) must not block the others."""
     findings: list[Finding] = []
     for actor, a in s.actors.actors.items():
         empty = sum(
@@ -115,25 +114,17 @@ def _actor_keys(s: Settings) -> list[Finding]:
 
 
 def _hosts(s: Settings) -> list[Finding]:
-    if not s.allowed_hosts:
-        return [Finding(Level.FAIL, "hosts", "no allowed hosts (config/root.yaml): nothing may be opened")]
-    findings = []
-    for panel, url in s.panel_urls.items():
-        if url is None:
-            continue  # reported by _panels
-        try:
-            host = assert_allowed_host(url, s.allowed_hosts)
-            findings.append(Finding(Level.OK, f"{panel} panel", f"{host} is allowed"))
-        except SafetyViolationError as exc:
-            host = urlsplit(url).hostname or "?"
-            findings.append(Finding(Level.FAIL, f"{panel} panel", f"{host}: {exc}", safety=True))
-    return findings
+    """The exact hosts tests may open (facts, not a check: a host off staging_domain never gets
+    here, loading the config already stopped the run with exit 3)."""
+    return [Finding(Level.OK, "allowed hosts", ", ".join(s.allowed_hosts))] if s.allowed_hosts else []
 
 
 def _database(s: Settings) -> str:
     if s.db is None:
         raise _Warn("DB_HOST not set: DB checks skipped (needed from Phase 2)")
     where = f"schema '{s.db.name}' on {s.db.host}: connected, every connection read-only"
+    if not s.db.ssl_verify:
+        where += ", certificate not checked (D-60)"
     try:
         db = database()
         db.check_read_only()
@@ -157,14 +148,12 @@ def _agent(s: Settings) -> list[Finding]:
         else Finding(Level.FAIL, "agent key", f"{AGENT_KEY} not set")
     ]
     dsn = s.env_value(s.agent.memory.dsn_env)
-    # the schema root.yaml names AND the one the run really opens (DB_NAME in .env may change it)
-    products = {s.root.environments[s.environment].db_name} | ({s.db.name} if s.db else set())
-    product = "' / '".join(sorted(products))
+    product = s.root.environments[s.environment].db_name  # the one schema the run opens (D-56)
     if not dsn:
         findings.append(
             Finding(Level.WARN, "agent memory", f"{s.agent.memory.dsn_env} not set: SQLite default")
         )
-    elif any(_same_database(dsn, name) for name in products):
+    elif _same_database(dsn, product):
         findings.append(
             Finding(Level.FAIL, "agent memory", f"points at the product DB '{product}'", safety=True)
         )

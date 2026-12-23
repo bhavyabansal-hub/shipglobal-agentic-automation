@@ -17,6 +17,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
@@ -27,15 +28,31 @@ from sgauto.core.browser.accounts import Account, AccountPool, accounts_for
 from sgauto.core.browser.navigator import Navigator
 from sgauto.core.config.loader import Settings, settings
 from sgauto.core.constants import S_PER_H, Browser, BrowserMode, seconds
-from sgauto.core.errors import ConfigError, SessionExpiredError
+from sgauto.core.errors import (
+    ConfigError,
+    LocatorNotFoundError,
+    NotUniqueError,
+    SessionExpiredError,
+    WaitTimeoutError,
+)
 from sgauto.core.observe import Observer
 from sgauto.core.state import worker_id
 from sgauto.core.utils.file_lock import replace_file
+from sgauto.core.wait import poll_until
 
 log = logging.getLogger("sgauto.core.browser")
 
 LoginFn = Callable[[Page, Account], None]  # fills the login form (given by the ui layer)
-CheckFn = Callable[[Page], bool]  # True when the page shows a logged-in user
+CheckFn = Callable[[Page], bool]  # True when the page shows it (a logged-in user / the login page)
+
+
+# while the app moves (a redirect, a re-render) a sign may fail to look: "not yet", never an answer
+_NOT_YET = (Error, LocatorNotFoundError, NotUniqueError)
+
+
+class _LoginState(Enum):
+    IN = auto()
+    OUT = auto()
 
 
 class ActorSession:
@@ -109,7 +126,7 @@ class SessionManager:
             case Browser.CHROMIUM:
                 return pw.chromium, channel
             case Browser.MSEDGE:
-                return pw.chromium, "msedge"
+                return pw.chromium, Browser.MSEDGE.value
             case Browser.FIREFOX:
                 return pw.firefox, None
             case Browser.WEBKIT:
@@ -235,12 +252,15 @@ class SessionManager:
         *,
         login: LoginFn,
         is_logged_in: CheckFn,
+        is_logged_out: CheckFn,
         login_path: str,
         start_path: str = "/",
         ready: CheckFn | None = None,
     ) -> ActorSession:
         """An actor with its own context, logged in (saved login reused when still valid).
-        `login_path`: the panel's login page, from the module's routes (domain/routes, D-56)."""
+        `login_path`: the panel's login page, from the module's routes (domain/routes, D-56).
+        `is_logged_in` / `is_logged_out`: the panel's signs (a user shown / its login form). The
+        panels draw after the page loads, so the core waits for one clear sign, never a guess (D-64)."""
         cfg = self.s.actors.actors.get(actor)
         if cfg is None:
             raise ConfigError(f"unknown actor '{actor}' (see config/root.yaml)")
@@ -262,14 +282,29 @@ class SessionManager:
             navigator = Navigator(base_url, observer, self.s.allowed_hosts, seconds(timeouts.navigation))
             page = context.pages[0] if context.pages else context.new_page()
             navigator.goto(page, start_path)
-            if not is_logged_in(page):
+            wait_s = seconds(timeouts.navigation)
+            if _login_state(page, is_logged_in, is_logged_out, wait_s, actor) is _LoginState.OUT:
                 navigator.goto(page, login_path)
                 login(page, account)
-                if not is_logged_in(page):
-                    raise SessionExpiredError(f"login failed for actor '{actor}' (account {account.key})")
+                try:
+                    poll_until(
+                        lambda: is_logged_in(page),
+                        timeout_s=wait_s,
+                        interval_s=seconds(self.s.timing.poll),
+                        message=f"actor '{actor}' is logged in",
+                        retry_on=_NOT_YET,
+                    )
+                except WaitTimeoutError:
+                    raise SessionExpiredError(
+                        f"login failed for actor '{actor}' (account {account.key})"
+                    ) from None
                 if self.s.browser_mode is not BrowserMode.PERSISTENT:
                     self._save_login(context, account)
-                navigator.goto(page, start_path)
+                navigator.goto(page, start_path)  # back to the start: shown logged in there too
+                if _login_state(page, is_logged_in, is_logged_out, wait_s, actor) is _LoginState.OUT:
+                    raise SessionExpiredError(
+                        f"login for actor '{actor}' (account {account.key}) did not hold on {start_path}"
+                    )
             if ready is not None:  # with a fresh OR a reused login
                 navigator.wait_ready(page, ready, start_path)
         except BaseException:
@@ -311,6 +346,26 @@ class SessionManager:
                 self._pw = None
 
 
+def _login_state(
+    page: Page, is_logged_in: CheckFn, is_logged_out: CheckFn, wait_s: float, actor: str
+) -> _LoginState:
+    """Wait for one clear sign: a logged-in user, or the login page. Page errors while the app
+    moves (a redirect) mean "not yet"; neither sign in time = WaitTimeoutError, never a guess."""
+
+    def state() -> _LoginState | None:
+        if is_logged_in(page):
+            return _LoginState.IN
+        return _LoginState.OUT if is_logged_out(page) else None
+
+    return poll_until(
+        state,
+        timeout_s=wait_s,
+        interval_s=seconds(settings().timing.poll),
+        message=f"actor '{actor}': the start page shows a logged-in user or the login page",
+        retry_on=_NOT_YET,
+    )
+
+
 _current: tuple[int, SessionManager] | None = None
 _current_lock = threading.Lock()
 
@@ -323,3 +378,13 @@ def sessions() -> SessionManager:
             _current = (os.getpid(), SessionManager())
             atexit.register(_current[1].close)
         return _current[1]
+
+
+def close_sessions() -> None:
+    """Close this worker's browsers (pytest session end, like `close_database`). Never starts
+    one; a manager inherited from a parent process is forgotten, not closed (it is not ours)."""
+    global _current
+    with _current_lock:
+        current, _current = _current, None
+    if current is not None and current[0] == os.getpid():
+        current[1].close()

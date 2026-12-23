@@ -8,9 +8,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 from sgauto.cli import main
-from sgauto.core import DbError, ExitCode
+from sgauto.core import DbError, ExitCode, read_yaml, settings
 from sgauto.orchestrator.stages import preflight as preflight_mod
 from sgauto.orchestrator.stages.preflight import Level, exit_code, preflight
 
@@ -41,7 +42,9 @@ def _panels(stage: Callable[..., Path], actors: Callable[..., Path]) -> None:
 def test_a_complete_setup_is_all_good(repo_copy: Path, env_file: Callable[[str], Path]) -> None:
     findings = preflight(env_file(GOOD), root_dir=repo_copy, browser=False, db=False)
     assert exit_code(findings) is ExitCode.OK, [f.line() for f in findings]
-    assert levels(findings)["admin panel"] is Level.OK
+    hosts = next(f for f in findings if f.check == "allowed hosts")  # facts, not a check that cannot fail
+    assert hosts.level is Level.OK and all(h in hosts.detail for h in settings().allowed_hosts)
+    assert "panel" not in "".join(f.check for f in findings)  # no "is allowed" line per panel
 
 
 def test_missing_panels_and_accounts_are_named_and_values_are_never_shown(
@@ -175,17 +178,15 @@ def test_the_product_db_is_caught_in_any_spelling(
     assert exit_code(findings) is ExitCode.SAFETY_VIOLATION
 
 
-def test_the_schema_named_in_env_is_the_product_db_too(
+def test_a_schema_in_env_other_than_root_yaml_stops_the_run(
     repo_copy: Path, env_file: Callable[[str], Path]
 ) -> None:
-    """DB_NAME in .env changes the schema the run really opens: that one is protected as well."""
-    text = GOOD + (
-        "DB_HOST=db.example.com\nDB_USER=reader\nDB_PASSWORD=x\nDB_NAME=qa_2\n"
-        "ANTHROPIC_API_KEY=sk-test\nAGENT_MEMORY_DSN=mysql://u:p@db.example.com/qa_2\n"
-    )
-    findings = preflight(env_file(text), root_dir=repo_copy, browser=False, db=False, agent=True)
-    assert levels(findings)["agent memory"] is Level.FAIL
-    assert exit_code(findings) is ExitCode.SAFETY_VIOLATION
+    """The schema comes from root.yaml only (one place): a different DB_NAME in .env is a config
+    failure, never a second product schema the agent memory guard might miss."""
+    text = GOOD + "DB_HOST=db.example.com\nDB_USER=reader\nDB_PASSWORD=x\nDB_NAME=qa_2\n"
+    findings = preflight(env_file(text), root_dir=repo_copy, browser=False, db=False)
+    assert [f.check for f in findings] == ["config"] and findings[0].level is Level.FAIL
+    assert "DB_NAME" in findings[0].line()
 
 
 @pytest.mark.parametrize(
@@ -253,3 +254,24 @@ def test_doctor_warns_when_the_db_user_can_do_more_than_select(
         f for f in preflight(env_file(db), root_dir=repo_copy, browser=False) if f.check == "database"
     )
     assert found.level is level and said in found.detail, found
+
+
+@pytest.mark.parametrize(("verify", "said"), [(True, False), (False, True)])
+def test_doctor_says_when_the_db_certificate_is_not_checked(
+    verify: bool,
+    said: bool,
+    repo_copy: Path,
+    env_file: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-60: the staging DB's own certificate may be left unchecked: doctor says so every time."""
+    root = repo_copy / "config" / "root.yaml"
+    data = read_yaml(root)
+    data["environments"]["staging"]["db_verify_certificate"] = verify
+    root.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(preflight_mod, "database", lambda: _Db([]))
+    db = GOOD + f"DB_HOST=127.0.0.1\nDB_PORT=9\nDB_USER=reader\nDB_PASSWORD={SECRET}\n"
+    found = next(
+        f for f in preflight(env_file(db), root_dir=repo_copy, browser=False) if f.check == "database"
+    )
+    assert ("certificate not checked (D-60)" in found.detail) is said, found

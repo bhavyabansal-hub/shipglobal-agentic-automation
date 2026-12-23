@@ -74,3 +74,64 @@ def test_unsubscribe_stops_delivery() -> None:
 
 def test_there_is_one_bus_per_process() -> None:
     assert bus() is bus()
+
+
+def test_every_event_text_is_redacted_before_any_subscriber_sees_it() -> None:
+    """Events go to jsonl files, reports and the TCMS live publisher: no producer can leak a
+    secret by forgetting to redact (an `expect=` text may name an account)."""
+    from sgauto.core.events import ActionUnverified  # noqa: PLC0415
+    from sgauto.core.observe import add_secret  # noqa: PLC0415
+
+    account = "ops.lead@acme-test.com"
+    assert add_secret(account)
+    b = EventBus()
+    seen: list[Event] = []
+    b.subscribe(seen.append)
+    b.publish(
+        ActionUnverified(run_id="r1", step=f"Log in {account}", element="#who", expected=f"Welcome {account}")
+    )
+    data = json.dumps(seen[0].to_dict())
+    assert account not in data
+    assert "Welcome [secret]" in data and "#who" in data  # everything else is kept
+    assert isinstance(seen[0], ActionUnverified)
+
+
+def test_fixed_event_values_are_enums_and_a_run_end_needs_its_exit_code() -> None:
+    """Checklist 10: a status, level, confidence or exit code is never a bare string / number, and
+    a RunFinished built without its exit code can never say "success" by default."""
+    from sgauto.core.constants import Confidence, ExitCode, Level, ResultStatus  # noqa: PLC0415
+    from sgauto.core.events import RunFinished, StepHealed, TestFinished  # noqa: PLC0415
+
+    with pytest.raises(TypeError):
+        RunFinished(run_id="r1")  # type: ignore[call-arg]
+    assert RunFinished(run_id="r1", exit_code=ExitCode.SAFETY_VIOLATION).to_dict()["exit_code"] == 3
+    hints = {
+        (cls.__name__, name): str(hint)
+        for cls in (RunFinished, TestFinished, StepHealed)
+        for name, hint in cls.__annotations__.items()
+    }
+    assert hints[("RunFinished", "exit_code")] == "ExitCode"
+    assert hints[("TestFinished", "status")] == "ResultStatus | None"
+    assert hints[("StepHealed", "level")] == "Level | None"
+    assert hints[("StepHealed", "confidence")] == "Confidence | None"
+    assert {Confidence, Level, ResultStatus}  # the enums the hints name
+
+
+def test_redaction_never_touches_ids_or_enum_values() -> None:
+    """Ids join events, run folders and TCMS: never rewritten, even when a secret happens to be a
+    piece of them (a 6-digit password inside a run id's time). Enum fields stay enums."""
+    from sgauto.core.constants import Level, ResultStatus  # noqa: PLC0415
+    from sgauto.core.events import StepHealed, TestFinished  # noqa: PLC0415
+    from sgauto.core.observe import add_secret  # noqa: PLC0415
+
+    assert add_secret("123456")
+    b = EventBus()
+    seen: list[Event] = []
+    b.subscribe(seen.append)
+    run, test = "20261221-123456-ab12", "tests/ui/test_x.py::test_y[123456]"
+    b.publish(TestFinished(run_id=run, test_id=test, actor="admin_primary", status=ResultStatus.FAILED))
+    b.publish(StepHealed(run_id=run, step="code 123456", level=Level.L1, element="x"))
+    finished, healed = seen
+    assert (finished.run_id, finished.test_id, finished.actor) == (run, test, "admin_primary")
+    assert finished.status is ResultStatus.FAILED  # type: ignore[attr-defined]
+    assert healed.level is Level.L1 and healed.step == "code [secret]"  # type: ignore[attr-defined]

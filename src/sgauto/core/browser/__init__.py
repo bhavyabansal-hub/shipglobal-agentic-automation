@@ -5,7 +5,14 @@ browser modes (fresh / persistent / attach, headed or headless).
 
 from sgauto.core.browser.accounts import Account, AccountPool, accounts_for
 from sgauto.core.browser.navigator import Navigator
-from sgauto.core.browser.session import ActorSession, CheckFn, LoginFn, SessionManager, sessions
+from sgauto.core.browser.session import (
+    ActorSession,
+    CheckFn,
+    LoginFn,
+    SessionManager,
+    close_sessions,
+    sessions,
+)
 
 __all__ = [
     "Account",
@@ -16,5 +23,6 @@ __all__ = [
     "Navigator",
     "SessionManager",
     "accounts_for",
+    "close_sessions",
     "sessions",
 ]

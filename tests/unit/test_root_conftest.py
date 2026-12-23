@@ -27,5 +27,21 @@ def test_each_pytest_process_closes_its_database_at_session_end(
     conftest = _root_conftest()
     closed: list[bool] = []
     monkeypatch.setattr(conftest, "close_database", lambda: closed.append(True))
+    monkeypatch.setattr(conftest, "close_sessions", lambda: None)  # no real browser here
     conftest.pytest_sessionfinish(object(), exit_status)  # a failed run closes too
     assert closed == [True]
+
+
+def test_the_db_is_closed_even_when_closing_the_browsers_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A crashed Chrome must not leave the DB open (checklist 3); its error is still raised."""
+    conftest = _root_conftest()
+    closed: list[str] = []
+
+    def crash() -> None:
+        raise RuntimeError("chrome crashed")
+
+    monkeypatch.setattr(conftest, "close_sessions", crash)
+    monkeypatch.setattr(conftest, "close_database", lambda: closed.append("db"))
+    with pytest.raises(RuntimeError, match="chrome crashed"):
+        conftest.pytest_sessionfinish(object(), pytest.ExitCode.OK)
+    assert closed == ["db"]

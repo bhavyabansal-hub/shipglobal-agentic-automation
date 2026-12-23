@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import time
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Any
 
 from playwright.sync_api import Error, Page
@@ -108,7 +109,9 @@ def set_date(page: Page, field: Fingerprint, value: date, *, fmt: str = "%d/%m/%
     takes `fmt`. Other date / time inputs (datetime-local, month, week, time) are not supported
     until seen on staging; a `datetime` is refused (its time would be lost or typed as text). A
     read-only field (calendar only) is refused: it needs a module helper that clicks the days,
-    never a value set behind the app's back."""
+    never a value set behind the app's back. It reads the field's type first, so a field that is
+    missing then is a plain LocatorNotFoundError, not sent to the help desk (grows once real date
+    fields are seen on staging)."""
     if isinstance(value, datetime):
         raise ConfigError(f"set_date takes a date, not a datetime ({value}): pass value.date()")
     kind, read_only = locate(page, field).locator.evaluate("el => [el.type || '', el.readOnly === true]")
@@ -143,9 +146,7 @@ def press_escape(page: Page, dialog: Fingerprint, *, allowed: bool = True) -> No
         raise ConfigError(
             f"Escape is not allowed on {dialog.describe()} (Escape breaks it): use its close button"
         )
-    locate(page, dialog)  # it must be open now
-    page.keyboard.press("Escape")
-    _wait(page, dialog_closed(dialog))
+    verified.press(page, dialog, "Escape", expect=dialog_closed(dialog))  # it must be open now
 
 
 def find_row(
@@ -190,9 +191,9 @@ def find_row(
     headers = 0
     for page_no in range(1, max_pages + 1):
         verdict = _read_page(page, whole_row, whole_table, text, loaded)
-        if verdict == "found":
+        if verdict is _Row.FOUND:
             return row
-        if verdict == "several":
+        if verdict is _Row.SEVERAL:
             raise NotUniqueError(f"several rows show '{text}' in {table.describe()}: give more text")
         if not _has_rows(page, whole_table):
             raise InfraError(
@@ -299,19 +300,36 @@ def _rows_before_paging(page: Page, whole_table: Fingerprint) -> str:
         raise WaitTimeoutError(f"{whole_table.describe()}: no readable rows to page from") from exc
 
 
-def _read_page(page: Page, whole_row: Fingerprint, whole_table: Fingerprint, text: str, loaded: Check) -> str:
-    """'found' / 'several' / 'absent' for the current page. 'found' counts at once; the other two
+class _Row(StrEnum):
+    """What one page of a table says about the row looked for."""
+
+    FOUND = "found"
+    SEVERAL = "several"
+    ABSENT = "absent"
+
+
+class _Pager(StrEnum):
+    """What the next-page button says."""
+
+    END = "end"
+    MORE = "more"
+
+
+def _read_page(
+    page: Page, whole_row: Fingerprint, whole_table: Fingerprint, text: str, loaded: Check
+) -> _Row:
+    """FOUND / SEVERAL / ABSENT for the current page. FOUND counts at once; the other two
     only once the page has loaded (see find_row) and the answer held still for timing_ms.settle (root.yaml).
     When time is up it raises: a missing table, a page still loading or changing is never
     'this row is not there'."""
     seen: dict[str, Any] = {"key": None, "since": 0.0, "why": "nothing read yet"}
 
-    def settled() -> str | None:
+    def settled() -> _Row | None:
         found, absent = probe(page, whole_row)
         if found is not None:
-            return "found"
+            return _Row.FOUND
         rows = _rows_text(page, whole_table)
-        verdict: str | None = None
+        verdict: _Row | None = None
         if rows == _NO_TABLE:
             seen["why"] = "table not found"
         elif rows == _CHANGING or (not absent and _several(page, whole_table, text) is not True):
@@ -321,7 +339,7 @@ def _read_page(page: Page, whole_row: Fingerprint, whole_table: Fingerprint, tex
         elif not loaded.evaluate(page).ok:
             seen["why"] = f"not loaded: {loaded.describe()}"
         else:  # loaded: surely absent, or (only when proven above) several
-            verdict = "absent" if absent else "several"
+            verdict = _Row.ABSENT if absent else _Row.SEVERAL
             seen["why"] = "the rows kept changing"
         key, now = (verdict, rows), time.monotonic()
         if key != seen["key"]:
@@ -423,33 +441,33 @@ def _can_page(page: Page, next_page: Fingerprint) -> bool:
     pager drawn, or enabled, by a second slower request is not the last page."""
     end_since: list[float] = []
 
-    def now_says() -> str | None:
+    def now_says() -> _Pager | None:
         found, absent = probe(page, next_page)
         if found is None:
             if absent:
-                return "end"
+                return _Pager.END
             if count(page, next_page) not in (UNKNOWN, 0, 1):
                 raise NotUniqueError(
                     f"next page button {next_page.describe()} matches several: scope it to one pager"
                 )
             return None  # changing: look again
         try:
-            return "end" if found.locator.evaluate(_DISABLED_JS) else "more"
+            return _Pager.END if found.locator.evaluate(_DISABLED_JS) else _Pager.MORE
         except Error:
             return None
 
-    def look() -> str | None:
+    def look() -> _Pager | None:
         says = now_says()
-        if says != "end":
+        if says is not _Pager.END:
             end_since.clear()
             return says
         end_since[:] = end_since or [time.monotonic()]
-        return "end" if time.monotonic() - end_since[0] >= _settle_s() else None
+        return _Pager.END if time.monotonic() - end_since[0] >= _settle_s() else None
 
     try:
         return (
             poll_until(look, timeout_s=_action_s(), interval_s=_poll_s(), message="next page button")
-            == "more"
+            is _Pager.MORE
         )
     except WaitTimeoutError as exc:
         raise WaitTimeoutError(f"could not tell whether {next_page.describe()} leads to more pages") from exc

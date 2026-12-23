@@ -5,7 +5,7 @@ reports.
 Statuses (docs/03-agent/modes-and-reports.md §5): passed · healed · failed (real app bug) ·
 broken (the test broke) · skipped. No known bugs (D-58): a bug is always failed, and
 `pytest.xfail` is broken. Exit code (orchestrator.md §3): 0 when every test is passed / healed,
-3 on any safety violation, else 1.
+3 on any safety violation, 2 when no test ran (never green), else 1.
 
 Everything written is redacted: no secret, password or token ever reaches a report.
 """
@@ -260,7 +260,7 @@ class RunReport:
         return ExitCode.TEST_FAILURES
 
     def write(self, folder: Path) -> dict[str, Path]:
-        """Write junit.xml, report.html, summary.md and results.json into `folder`."""
+        """Write junit.xml, report.html, summary.md, results.json and bugs.md into `folder`."""
         folder.mkdir(parents=True, exist_ok=True)
         files = {
             "junit": folder / "junit.xml",

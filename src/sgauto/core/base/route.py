@@ -89,7 +89,7 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 def _port(parts: SplitResult) -> int | None:
     """None for the scheme's default port: https://h:443 and https://h are the same place, and so
-    are http://h (in .env) and https://h (where the server moves it). Any other port counts."""
+    are http://h (in root.yaml) and https://h (where the server moves it). Any other port counts."""
     return None if parts.port == _DEFAULT_PORTS.get(parts.scheme) else parts.port
 
 
@@ -118,7 +118,7 @@ def match_route(url: str, panel: str | None = None) -> Route | None:
 
 
 def _panel_url(panel: str) -> SplitResult | None:
-    """The panel's base URL (panels in root.yaml, D-54); None when its URL is not set in .env
+    """The panel's base URL (panels in root.yaml, D-54); None when its URL is not set in root.yaml
     (doctor reports that). A panel root.yaml does not define is a typo: ConfigError, never a
     route that silently matches nothing (routes are built at import, before settings load, so
     this is checked on first use)."""

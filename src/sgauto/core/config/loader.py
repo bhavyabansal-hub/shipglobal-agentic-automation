@@ -154,13 +154,14 @@ def read_yaml(path: Path) -> Any:
 
 
 def _where(loc: tuple[int | str, ...]) -> str:
-    """An error's place in the file, cut at an account: anything below it (e.g. a key that is
-    really an email) is a value, never printed."""
+    """An error's place in the file, cut at an account or a customer: anything below one (e.g. a
+    key that is really an email) is a value, never printed."""
     parts = [str(p) for p in loc]
-    if "accounts" in parts:
-        cut = parts.index("accounts") + _ACCOUNT_DEPTH
+    personal = next((p for p in parts if p in _PERSONAL_LISTS), None)
+    if personal is not None:
+        cut = parts.index(personal) + _ENTRY_DEPTH
         if len(parts) > cut:
-            parts = [*parts[:cut], "(a key of this account)"]
+            parts = [*parts[:cut], "(a key of this entry)"]
     return ".".join(parts) or "(file)"
 
 
@@ -189,7 +190,11 @@ def _parse_bool(name: str, raw: str) -> bool:
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})  # local fake apps / a local build: never production
 _MIN_DOMAIN_PARTS = 3  # stg.shipgl.in: a staging subdomain, never a whole site (shipgl.in)
 _PATH_WORDS = ("test", "tests", "sgauto")  # in every test id and path
-_ACCOUNT_DEPTH = 2  # actors.<actor>.accounts.<n>: an account is 2 places below `accounts`
+# lists of personal data under an actor (root.yaml, D-56): nothing below an entry is ever printed
+_DB_PORT = 3306  # MySQL's own port, when .env names none
+_MAX_PORT = 65535
+_PERSONAL_LISTS = frozenset({"accounts", "customers"})
+_ENTRY_DEPTH = 2  # actors.<actor>.accounts.<n>: an entry is 2 places below its list name
 # a part count alone lets a whole site under a two-part suffix pass (shipglobal.co.in): the
 # domain must also name staging in one of its labels
 _STAGING_LABELS = frozenset({"stg", "staging"})
@@ -269,19 +274,23 @@ def _allowed_hosts(*url_maps: dict[str, str | None], extra: list[str]) -> tuple[
     return tuple(dict.fromkeys(h.lower() for h in [*hosts, *extra] if h))
 
 
-def _db(default_name: str) -> DbSettings | None:
+def _db(env_cfg: Environment) -> DbSettings | None:
     if not env.is_set("DB_HOST"):
         return None
-    port_raw = env.get("DB_PORT", "3306") or "3306"
-    if not port_raw.isdigit():
-        raise ConfigError("DB_PORT must be a number")
+    port_raw = env.get("DB_PORT") or str(_DB_PORT)
+    if not port_raw.isdigit() or not 1 <= int(port_raw) <= _MAX_PORT:
+        raise ConfigError(f"DB_PORT must be a port number (1-{_MAX_PORT})")
+    named = env.get("DB_NAME")  # root.yaml is the one place (D-56); an old .env may repeat it
+    if named is not None and named.strip() != env_cfg.db_name:
+        raise ConfigError("DB_NAME in .env differs from root.yaml db_name: remove it from .env")
     return DbSettings(
         host=env.require("DB_HOST"),
         port=int(port_raw),
-        name=env.get("DB_NAME", default_name) or default_name,
+        name=env_cfg.db_name,
         user=env.require("DB_USER"),
         password=SecretStr(env.require("DB_PASSWORD")),
-        ssl=_parse_bool("DB_SSL", env.get("DB_SSL", "true") or "true"),
+        ssl=_parse_bool("DB_SSL", ssl_raw) if (ssl_raw := env.get("DB_SSL")) else True,  # TLS unless said
+        ssl_verify=env_cfg.db_verify_certificate,
         ssl_ca=env.get("DB_SSL_CA") or None,
     )
 
@@ -359,6 +368,40 @@ def _check_accounts(actors: ActorsConfig, names: frozenset[str]) -> None:
             )
 
 
+def _check_customers(actors: ActorsConfig) -> None:
+    """Customers (records, not logins): each listed once, under one owner only (owners' data is
+    kept apart), and never a login account. Emails are never printed."""
+    logins = {a.email.strip().lower() for actor in actors.actors.values() for a in actor.accounts}
+    owner: dict[str, str] = {}
+    for name, actor in actors.actors.items():
+        for n, customer in enumerate(actor.customers, start=1):
+            email = customer.email.strip().lower()
+            if not email:
+                continue
+            if email in logins:
+                raise ConfigError(f"root.yaml actors: actor '{name}' customer {n} is also a login account")
+            if owner.get(email) == name:
+                raise ConfigError(f"root.yaml actors: actor '{name}' lists the same customer twice")
+            if email in owner:
+                raise ConfigError(
+                    f"root.yaml actors: actor '{name}' customer {n} is also under '{owner[email]}': "
+                    "a customer belongs to one owner"
+                )
+            owner[email] = name
+
+
+def _check_secret_settings(names: frozenset[str]) -> None:
+    """A secret setting (.env or the machine's environment, e.g. Jenkins BUILD_USER) that is a
+    name the framework uses would blank that name in every id, path and report: refused, naming
+    the key only (the same rule as root.yaml passwords)."""
+    for key, values in sorted(env.secret_settings().items()):
+        if any(v.lower() in names for v in values):
+            raise ConfigError(
+                f"setting {key} (.env or environment) is a name the framework uses (a panel, API, "
+                "actor, module or marker): hiding it would blank that name; change or unset it"
+            )
+
+
 def _framework_names(
     root_cfg: RootConfig, actors: ActorsConfig, modules: dict[str, ModuleConfig]
 ) -> frozenset[str]:
@@ -400,8 +443,11 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
     actors = ActorsConfig(actors=root_cfg.actors)
     agent = _parse(AgentConfig, config_dir / "agent.yaml")
     modules = _modules(config_dir)
-    _check_accounts(actors, _framework_names(root_cfg, actors, modules))
+    names = _framework_names(root_cfg, actors, modules)
+    _check_accounts(actors, names)
+    _check_customers(actors)
     env.mark_secret(agent.memory.dsn_env)
+    _check_secret_settings(names)
     env.add_secret_values(  # test accounts are redacted in logs, reports and prompts like .env secrets
         *(
             v
@@ -409,6 +455,7 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
             for login in a.accounts
             for v in (login.email, login.password.get_secret_value())
         ),
+        *(c.email for a in actors.actors.values() for c in a.customers),
     )
     _check_panels(tuple(env_cfg.panels), actors, modules)
     panel_urls = _urls(environment, env_cfg, "panel", env_cfg.panels)
@@ -430,7 +477,7 @@ def init_settings(env_file: Path | None = None, *, root_dir: Path | None = None)
         allowed_hosts=_allowed_hosts(panel_urls, api_urls, extra=_extra_hosts(environment, env_cfg)),
         panel_urls=panel_urls,
         api_urls=api_urls,
-        db=_db(env_cfg.db_name),
+        db=_db(env_cfg),
         update_baselines=_parse_bool(
             "SG_UPDATE_BASELINES", env.get("SG_UPDATE_BASELINES", "false") or "false"
         ),

@@ -17,7 +17,7 @@ The database is used **only to verify** what the UI did. We never change data th
 | 6 | Methods are scoped (`WHERE id = %s`); lists need `LIMIT`; every query has a timeout | `core/db` query runner | Huge scans, reading other tests' data |
 | 7 | Typed rows; status columns mapped to enums | models + `domain/constants` | Comparing against wrong values |
 
-Database: `qa_1` (`DB_NAME`). Credentials only in `.env` (`DB_*`).
+Database: `qa_1` (root.yaml `db_name`, the one place; a different `DB_NAME` in `.env` is refused). Credentials only in `.env` (`DB_*`).
 
 ## 2. Connection design
 
@@ -32,7 +32,8 @@ Database: `qa_1` (`DB_NAME`). Credentials only in `.env` (`DB_*`).
   `max_statement_time` on MariaDB), then reads `@@SESSION.transaction_read_only`; if it is not 1
   the connection is closed and the run stops (`SafetyViolationError`).
 - `DB_SSL=true` (default) means TLS is **required and verified** (certificate + host name; system CAs
-  or `DB_SSL_CA` for a private CA). No silent fallback to plain text.
+  or `DB_SSL_CA` for a private CA). No silent fallback to plain text. `db_verify_certificate: false`
+  in `root.yaml` (staging, D-60) keeps the encryption but checks neither certificate nor host name.
 - A literal `%` in SQL is written `%%`; params are always passed as a tuple so this is the same in
   every query.
 - pymysql is never given `MULTI_STATEMENTS`; autocommit is on; the client read timeout is a hard

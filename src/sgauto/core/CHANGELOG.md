@@ -2,6 +2,50 @@
 
 Core is `0.x` until the end of Phase 5a, then v1 and locked (D-39). Newest first.
 
+## 0.9.0 (review before real staging, D-61 to D-64, 2026-12-21)
+Full review (3 independent reviewers + the login path re-read; every finding checked in the
+code, the two biggest in a real browser). Each fix test-first and proven by undoing it.
+- **A check never passes on a fallback alone** (D-63): `visible(dashboard title)` passed on the
+  login page's `<h1>Sign in</h1>` through the css fallback. Now "not sure" (polled, then
+  broken: "only the backup locator matched"). Actions keep using fallbacks.
+- **Login waits for one clear sign** (D-64): `SessionManager.open(..., is_logged_out=)` (new,
+  required). Seen on staging: `/` moves to `/auth/login` ~250 ms after the page loads, the form
+  ~1 s later; the one-time "logged in?" look would have failed saved logins. Also waits after
+  `login()` and after going back to the start page; neither sign = `WaitTimeoutError`.
+- **Leaving staging on a test's last click** was never reported: `stays_on_staging()` (each UI
+  test, `tests/ui/conftest.py`) = `SafetyViolationError` at the test's end, also when the actor
+  was closed first or the test failed otherwise; an earlier test's actor is not blamed.
+- `close_sessions()`: pytest closes the worker's browsers at session end, like the DB.
+- Every event text redacted by the bus itself (`ActionUnverified.expected` leaked an `expect=`
+  text). Customer emails never printed in a config error (cut like accounts). A secret setting
+  (`.env` or the environment, e.g. Jenkins `BUILD_USER=admin`) equal to a framework name refused.
+- DB schema from `root.yaml` `db_name` only (D-62): a different `DB_NAME` in `.env` is refused.
+  `DB_PORT` must be 1-65535.
+- Trouble limit = `agent.yaml` `budgets.troubles_per_test` (D-61); `MAX_TROUBLES_PER_TEST` removed.
+- `timing_ms.noise_watch` (150): before a click, how long the page is watched for changing by
+  itself (was a hard-coded 150 in JS). Dead `timeouts_ms.toast` removed (never read).
+- `verified.press(page, fp, key, expect=)`; `widgets.press_escape` uses it (it skipped the
+  staging guard, loaders and the help desk).
+- Enums: `BrowserEventKind` (a typo in `Observer.count()` = ValueError, never 0); events
+  `RunFinished.exit_code: ExitCode` (required), `TestFinished.status: ResultStatus`,
+  `StepHealed.level / confidence: Level / Confidence`; `find_row` / pager verdicts.
+- Help desk: a screenshot or observation that fails never hides the original error.
+- Doctor: one "allowed hosts" line (the old per-panel host check could never fail); the DB line
+  says "certificate not checked (D-60)".
+- `probe()` no longer reads an error's text to know a scope is missing (a flag).
+- `/code-review` of this change (7 findings, all real; 5 fixed test-first and proven, 2 for the
+  owner): counts (`count_is`, `hidden`, `dialog_closed`) follow D-63 too (only the first
+  strategy counts; the cache never puts a fallback first); the bus never redacts ids (`run_id`,
+  `test_id`, `actor`) or enum values; the DB is closed at pytest end even when closing a browser
+  fails; a login sign that says "not found" / "not unique" while the app moves = not yet; a key
+  press is never sent twice (`acts_once`). Owner: all six test passwords are 6 digits (redaction
+  would blank those digits in order ids, amounts, run ids); both admin accounts are on the company
+  domain (must be test accounts).
+
+## 0.8.1 (D-60 staging DB certificate, 2026-12-20)
+- `environments.<env>.db_verify_certificate` in `root.yaml` (default true). `false`: the DB
+  connection stays encrypted, but the certificate and host name are not checked.
+
 ## 0.8.0 (D-58 no known bugs, D-59 bug register, 2026-12-18)
 - Review round 22 (7 findings, all real, fixed test-first, 13/13 proven):
   - A call that `expect=`s 401 is never logged in again (negative tests saw 200: false bug).

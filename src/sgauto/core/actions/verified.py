@@ -23,10 +23,11 @@ from playwright.sync_api import Error, Locator, Page
 from sgauto.core.actions import ui_signals
 from sgauto.core.assist import ResolutionKind, TroubleKind, ask, healed, rejected
 from sgauto.core.config.loader import settings
-from sgauto.core.constants import ms, seconds
+from sgauto.core.constants import BrowserEventKind, ms, seconds
 from sgauto.core.errors import (
     ActionNotVerifiedError,
     BlockedError,
+    ConfigError,
     InfraError,
     LocatorNotFoundError,
     NotUniqueError,
@@ -104,7 +105,10 @@ def _holds(probes: list[Probe], *, after_agent: bool = False) -> bool:
         return False
 
 
-def _perform(page: Page, fp: Fingerprint, act: Act, *, what: str, visible: bool = True) -> None:
+def _perform(
+    page: Page, fp: Fingerprint, act: Act, *, what: str, visible: bool = True, acts_once: bool = False
+) -> None:
+    """`acts_once`: once the action was sent, no answer may send it again (a key press)."""
     probes: list[Probe] = []
     try:
         _attempt(page, fp, act, what=what, visible=visible, probes=probes)
@@ -128,6 +132,9 @@ def _perform(page: Page, fp: Fingerprint, act: Act, *, what: str, visible: bool 
         # an old toast replaced by a look-alike), a second click could submit twice. Refuse.
         rejected(f"{answer.kind}: the click happened and its effect cannot be told; a retry could act twice")
         raise original
+    if acts_once and probes:  # sent once (a key): again could close the dialog behind, lose data
+        rejected(f"{answer.kind}: {what} was already sent; it is never sent twice")
+        raise original
     target = fp
     if answer.kind is ResolutionKind.USE_CANDIDATE and answer.candidate is not None:
         try:
@@ -148,7 +155,7 @@ def _perform(page: Page, fp: Fingerprint, act: Act, *, what: str, visible: bool 
 # Counts only changes made AFTER the click: queued records are dropped, and changes to style /
 # class attributes (animations, hover) are ignored. Before the click the page is watched for a
 # moment: a page that changes on its own (clock, carousel) cannot prove a click by DOM changes.
-_MARK_JS = """async () => {
+_MARK_JS = """async (watchMs) => {
   const relevant = records => records.filter(r =>
     r.type !== 'attributes' || !['style', 'class'].includes(r.attributeName)).length;
   if (!window.__sgObserver) {
@@ -158,7 +165,7 @@ _MARK_JS = """async () => {
   }
   window.__sgObserver.takeRecords();
   window.__sgChanges = 0;
-  await new Promise(r => setTimeout(r, 150));
+  await new Promise(r => setTimeout(r, watchMs));
   window.__sgObserver.takeRecords();
   const noisy = window.__sgChanges > 0;
   window.__sgChanges = 0;
@@ -173,17 +180,17 @@ class _Reacted:
 
     def __init__(self, page: Page):
         self.page = page
-        self.url, self.noisy = page.evaluate(_MARK_JS)
+        self.url, self.noisy = page.evaluate(_MARK_JS, settings().timing.noise_watch)
         self.tabs = len(page.context.pages)
         self.observer = observer_for(page)
-        self.dialogs = self.observer.count("dialog") if self.observer else 0
+        self.dialogs = self.observer.count(BrowserEventKind.DIALOG) if self.observer else 0
         self.hint = " (this page changes by itself: pass expect= to the click)" if self.noisy else ""
 
     def __call__(self) -> bool:
         page = self.page
         if page.url != self.url or len(page.context.pages) != self.tabs:
             return True
-        if self.observer is not None and self.observer.count("dialog") != self.dialogs:
+        if self.observer is not None and self.observer.count(BrowserEventKind.DIALOG) != self.dialogs:
             return True
         try:
             changes = page.evaluate(_CHANGES_JS)
@@ -213,23 +220,54 @@ def click(page: Page, fp: Fingerprint, *, expect: Check | None = None, **params:
 
     `expect` must be false before the click to prove anything (e.g. the "Saved" toast of the last
     save is still on screen): if it already holds, the click must ALSO make the page react."""
-    fp = fp.with_params(**params)
+    what = f"click ({expect.describe()})" if expect else "click (page reacts)"
+    _act_and_prove(
+        page, fp.with_params(**params), expect, what, lambda loc: loc.click(timeout=ms(_timeout_s()))
+    )
+
+
+def press(page: Page, fp: Fingerprint, key: str, *, expect: Check, **params: Any) -> None:
+    """Press a key on the element (e.g. "Escape" on a dialog) and prove `expect`: required, a key
+    press has no click-like reaction to rely on. Same path as a click (staging guard, loaders,
+    locate, help desk)."""
+    if not key.strip():
+        raise ConfigError("press: the key is empty")
+    _act_and_prove(
+        page,
+        fp.with_params(**params),
+        expect,
+        f"press {key} ({expect.describe()})",
+        lambda loc: loc.press(key, timeout=ms(_timeout_s())),
+        acts_once=True,
+    )
+
+
+def _act_and_prove(
+    page: Page,
+    fp: Fingerprint,
+    expect: Check | None,
+    what: str,
+    do: Callable[[Locator], None],
+    *,
+    acts_once: bool = False,
+) -> None:
+    """One action proven by `expect` (or, without one, by the page reacting)."""
     started = [0]  # before_action calls (a retry acts again): each one is ended below
 
     def act(loc: Locator) -> tuple[Probe, Callable[[], None]]:
         if expect is not None:
             started[0] += 1
-            expect.before_action(page)  # an old toast on screen never proves this click
+            expect.before_action(page)  # an old toast on screen never proves this action
         if expect is None:
             probe: Probe = _Reacted(page)
-        elif expect.evaluate(page).ok:  # already true: cannot prove this click alone
+        elif expect.evaluate(page).ok:  # already true: cannot prove this action alone
             probe = _Expected(page, expect, _Reacted(page))
         else:
             probe = _Expected(page, expect)
-        return probe, lambda: loc.click(timeout=ms(_timeout_s()))
+        return probe, lambda: do(loc)
 
     try:
-        _perform(page, fp, act, what=f"click ({expect.describe()})" if expect else "click (page reacts)")
+        _perform(page, fp, act, what=what, acts_once=acts_once)
     finally:
         for _ in range(started[0]):
             expect.after_action(page)  # type: ignore[union-attr]  # judged: a shared check starts clean

@@ -14,22 +14,31 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from playwright.sync_api import Browser as PwBrowser
 from playwright.sync_api import Error, Page
 
 from sgauto.core.actors import BaseActor
-from sgauto.core.browser import Account, AccountPool, SessionManager, accounts_for
+from sgauto.core.browser import Account, AccountPool, SessionManager, accounts_for, close_sessions
 from sgauto.core.browser import session as session_module
-from sgauto.core.config.loader import init_settings
-from sgauto.core.errors import ConfigError, PreconditionError, SafetyViolationError, SessionExpiredError
+from sgauto.core.config.loader import init_settings, read_yaml
+from sgauto.core.errors import (
+    ConfigError,
+    LocatorNotFoundError,
+    NotUniqueError,
+    PreconditionError,
+    SafetyViolationError,
+    SessionExpiredError,
+    WaitTimeoutError,
+)
 from sgauto.core.events import SafetyViolation, bus
-from sgauto.core.observe import redact
+from sgauto.core.observe import redact, stays_on_staging
 
 HOME = """<h1>Home</h1><p id=who></p><a id=away href="http://localhost:{port}/outside">away</a>
 <script>
   const sid = document.cookie.split('; ').find(c => c.startsWith('sid='));
-  document.getElementById('who').textContent =
-    sid ? 'Welcome ' + decodeURIComponent(sid.slice(4)) : 'Please log in';
+  setTimeout(() => {{ document.getElementById('who').textContent =  // drawn late, like staging
+    sid ? 'Welcome ' + decodeURIComponent(sid.slice(4)) : 'Please log in'; }}, 300);
 </script>"""
 LOGIN = """<h1>Login</h1><input id=user aria-label=User><input id=pass type=password aria-label=Password>
 <button onclick="document.cookie='sid='+encodeURIComponent(user.value)+'; path=/';
@@ -39,6 +48,9 @@ BROKEN = """<h1>Orders</h1><div role=alert>Something went wrong</div>
   setTimeout(() => { throw new Error('page crashed'); });</script>"""
 DIALOG = """<h1>Delete</h1><p id=answer>none</p>
 <button onclick="answer.textContent = 'confirmed: ' + confirm('Delete it?')">Delete</button>"""
+
+
+LOCAL_NAVIGATION_MS = 5000  # the fake app is local: a failed login is known in 5 s, not 30
 
 
 class App(BaseHTTPRequestHandler):
@@ -85,6 +97,10 @@ def manager(  # noqa: PLR0917 (pytest fixtures)
         approver=[("approver.person@example.com", "appr-pw-123")],
         vendor=[("vendor.one@example.com", "vend-pw-123"), ("vendor.two@example.com", "vend-pw-123")],
     )
+    root = repo_copy / "config" / "root.yaml"
+    data = read_yaml(root)
+    data["defaults"]["timeouts_ms"]["navigation"] = LOCAL_NAVIGATION_MS
+    root.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     init_settings(env_file("SG_RUN_ID=test-run-001\n"), root_dir=repo_copy)
     m = SessionManager(browser=shared_browser)
     yield m
@@ -111,9 +127,15 @@ def is_logged_in(page: Page) -> bool:
     return who.count() == 1 and (who.text_content() or "").startswith("Welcome")
 
 
+def is_logged_out(page: Page) -> bool:
+    """The app says so: 'Please log in', or its login form is shown."""
+    who = page.locator("#who")
+    return (who.count() == 1 and who.text_content() == "Please log in") or page.locator("#user").count() == 1
+
+
 def open_actor(m: SessionManager, name: str, **kw: object) -> BaseActor:
     kw.setdefault("login_path", "/login")
-    return BaseActor(m.open(name, login=login, is_logged_in=is_logged_in, **kw))  # type: ignore[arg-type]
+    return BaseActor(m.open(name, login=login, is_logged_in=is_logged_in, is_logged_out=is_logged_out, **kw))  # type: ignore[arg-type]
 
 
 # --- sessions and logins -----------------------------------------------------------------------
@@ -155,8 +177,71 @@ def test_saved_login_file_name_has_no_personal_data(manager: SessionManager, rep
 def test_a_login_that_does_not_work_fails_clearly(manager: SessionManager) -> None:
     with pytest.raises(SessionExpiredError, match="login failed for actor 'admin'"):
         manager.open(
-            "admin", login=lambda page, account: None, is_logged_in=is_logged_in, login_path="/login"
+            "admin",
+            login=lambda page, account: None,
+            is_logged_in=is_logged_in,
+            is_logged_out=is_logged_out,
+            login_path="/login",
         )
+
+
+def test_a_login_that_lands_late_is_waited_for(manager: SessionManager) -> None:
+    """login() may return right after its click: the core waits for the logged-in sign (up to
+    the navigation timeout), never judging the half-loaded page."""
+
+    def quick_login(page: Page, account: Account) -> None:
+        page.get_by_label("User").fill(account.user)
+        page.get_by_label("Password").fill(account.password.get_secret_value())
+        page.get_by_role("button", name="Sign in").click()  # no wait: the app is still moving
+
+    admin = BaseActor(
+        manager.open(
+            "admin",
+            login=quick_login,
+            is_logged_in=is_logged_in,
+            is_logged_out=is_logged_out,
+            login_path="/login",
+        )
+    )
+    assert is_logged_in(admin.page)
+
+
+def test_a_sign_built_on_core_locators_may_say_not_found_while_the_app_moves(
+    manager: SessionManager,
+) -> None:
+    """A panel's sign may use the core locators, which raise "not found" / "not unique" while the
+    page redirects: that means "not yet", never a failed login."""
+    calls = {"in": 0, "out": 0}
+
+    def flaky(sign: Callable[[Page], bool], name: str) -> Callable[[Page], bool]:
+        def check(page: Page) -> bool:
+            calls[name] += 1
+            if calls[name] <= 2:
+                raise (
+                    LocatorNotFoundError("dashboard title not found")
+                    if name == "in"
+                    else NotUniqueError("2 forms")
+                )
+            return sign(page)
+
+        return check
+
+    admin = BaseActor(
+        manager.open(
+            "admin",
+            login=login,
+            is_logged_in=flaky(is_logged_in, "in"),
+            is_logged_out=flaky(is_logged_out, "out"),
+            login_path="/login",
+        )
+    )
+    assert is_logged_in(admin.page)
+
+
+def test_a_start_page_that_shows_neither_sign_fails_clearly(manager: SessionManager) -> None:
+    """Neither a logged-in user nor the login page: never guessed as either; a clear error."""
+    with pytest.raises(WaitTimeoutError, match=r"admin.*a logged-in user or the login page"):
+        open_actor(manager, "admin", start_path="/broken")
 
 
 def test_the_session_manager_starts_its_own_browser_when_none_is_given(manager: SessionManager) -> None:
@@ -178,7 +263,9 @@ def test_the_session_manager_starts_its_own_browser_when_none_is_given(manager: 
 
 def test_unknown_actor_or_missing_url(manager: SessionManager) -> None:
     with pytest.raises(ConfigError, match="unknown actor 'boss'"):
-        manager.open("boss", login=login, is_logged_in=is_logged_in, login_path="/login")
+        manager.open(
+            "boss", login=login, is_logged_in=is_logged_in, is_logged_out=is_logged_out, login_path="/login"
+        )
 
 
 # --- vendor account pool ------------------------------------------------------------------------
@@ -281,6 +368,41 @@ def test_a_click_that_leaves_staging_stops_the_next_step(manager: SessionManager
     assert seen and seen[0].actor == "admin"
 
 
+def test_leaving_staging_on_the_last_click_fails_the_test(manager: SessionManager) -> None:
+    """No next action to stop it: the test's end checks every actor (exit 3, never a pass)."""
+    admin = open_actor(manager, "admin")
+    with pytest.raises(SafetyViolationError, match="admin left staging"), stays_on_staging():
+        admin.page.locator("#away").click()
+        admin.page.wait_for_url("**/outside")
+
+
+def test_a_failing_test_that_also_left_staging_is_a_safety_stop(manager: SessionManager) -> None:
+    admin = open_actor(manager, "admin")
+    with pytest.raises(SafetyViolationError), stays_on_staging():
+        admin.page.locator("#away").click()
+        admin.page.wait_for_url("**/outside")
+        raise AssertionError("the test's own failure")
+
+
+def test_leaving_staging_is_caught_even_when_the_actor_was_closed_first(manager: SessionManager) -> None:
+    """Real actor fixtures close their browser before the test's end check runs."""
+    admin = open_actor(manager, "admin")
+    with pytest.raises(SafetyViolationError, match="admin left staging"), stays_on_staging():
+        admin.page.locator("#away").click()
+        admin.page.wait_for_url("**/outside")
+        admin.close()
+
+
+def test_only_the_test_that_left_staging_is_blamed(manager: SessionManager) -> None:
+    """An actor that left staging in an earlier test does not fail the next one's end check (its
+    next action still stops), and a test that stays on staging passes."""
+    admin, vendor = open_actor(manager, "admin"), open_actor(manager, "vendor")
+    admin.page.locator("#away").click()
+    admin.page.wait_for_url("**/outside")
+    with stays_on_staging():
+        vendor.goto("/")
+
+
 # --- observer ----------------------------------------------------------------------------------
 
 
@@ -326,9 +448,21 @@ def test_ready_check_runs_also_when_the_saved_login_is_reused(manager: SessionMa
         calls.append(page.url)
         return True
 
-    manager.open("admin", login=login, is_logged_in=is_logged_in, login_path="/login", ready=ready).close()
     manager.open(
-        "admin", login=login, is_logged_in=is_logged_in, login_path="/login", ready=ready
+        "admin",
+        login=login,
+        is_logged_in=is_logged_in,
+        is_logged_out=is_logged_out,
+        login_path="/login",
+        ready=ready,
+    ).close()
+    manager.open(
+        "admin",
+        login=login,
+        is_logged_in=is_logged_in,
+        is_logged_out=is_logged_out,
+        login_path="/login",
+        ready=ready,
     ).close()  # reused login
     assert len(calls) == 2
 
@@ -342,7 +476,14 @@ def test_a_page_error_during_the_ready_check_means_not_yet(manager: SessionManag
             raise answer
         return answer
 
-    manager.open("admin", login=login, is_logged_in=is_logged_in, login_path="/login", ready=ready).close()
+    manager.open(
+        "admin",
+        login=login,
+        is_logged_in=is_logged_in,
+        is_logged_out=is_logged_out,
+        login_path="/login",
+        ready=ready,
+    ).close()
     assert answers == []
 
 
@@ -377,7 +518,14 @@ def test_persistent_mode_gives_each_open_session_its_own_profile(
         m = SessionManager(settings_now)
         try:
             one, two = (
-                m.open("admin", login=login, is_logged_in=is_logged_in, login_path="/login") for _ in range(2)
+                m.open(
+                    "admin",
+                    login=login,
+                    is_logged_in=is_logged_in,
+                    is_logged_out=is_logged_out,
+                    login_path="/login",
+                )
+                for _ in range(2)
             )
             result.extend([one.profile, two.profile, is_logged_in(two.page)])
         finally:
@@ -443,3 +591,21 @@ def test_doctor_in_persistent_mode_never_falls_back_to_another_browser(
         SessionManager().check_browser()
     init_settings(env_file(""), root_dir=repo_copy)
     assert "Playwright's own" in SessionManager().check_browser()  # normal mode: the run falls back too
+
+
+def test_close_sessions_closes_this_process_browsers_and_never_starts_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pytest closes the worker's browsers when its session ends, like the DB (not only at exit,
+    where stopping Playwright is fragile). Nothing started: nothing is started just to close it."""
+    closed: list[str] = []
+    mine = SimpleNamespace(close=lambda: closed.append("mine"))
+    monkeypatch.setattr(session_module, "_current", None)
+    close_sessions()
+    assert session_module._current is None and closed == []
+    monkeypatch.setattr(session_module, "_current", (os.getpid(), mine))
+    close_sessions()
+    assert closed == ["mine"] and session_module._current is None
+    monkeypatch.setattr(session_module, "_current", (os.getpid() + 1, mine))  # a parent's, inherited
+    close_sessions()
+    assert closed == ["mine"] and session_module._current is None
